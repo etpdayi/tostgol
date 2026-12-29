@@ -1,5 +1,5 @@
-﻿import * as THREE from 'three';
-import { ARENA, BALL, BOOST_PADS, COSMETICS, PLAYER } from './shared/constants.js';
+import * as THREE from 'three';
+import { ARENA, BALL, BOOST_PADS, COSMETICS, PLAYER } from './constants.js';
 
 function createPitchTexture() {
   const canvas = document.createElement('canvas');
@@ -129,7 +129,7 @@ function createGrillPlateTexture() {
   return tex;
 }
 
-function createToasterLogoTexture(subtitle = 'Ã‡Ä°FT KAÅAR Â· DÃ–KÃœM IZGARA') {
+function createToasterLogoTexture(subtitle = 'ÇİFT KAŞAR · DÖKÜM IZGARA') {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 256;
@@ -146,7 +146,7 @@ function createToasterLogoTexture(subtitle = 'Ã‡Ä°FT KAÅAR Â· DÃ–K�
   ctx.font = '900 84px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TOST-MATÄ°K 3000', 512, 108);
+  ctx.fillText('TOST-MATİK 3000', 512, 108);
 
   ctx.fillStyle = '#ffca2c';
   ctx.font = '800 34px "Segoe UI", system-ui, sans-serif';
@@ -858,16 +858,16 @@ export class GameRenderer {
     panelBox.position.set(panelX, -4.0, 0);
     this.scene.add(panelBox);
 
-    // Metallic TOST-MATÄ°K 3000 badge on front control panel
+    // Metallic TOST-MATİK 3000 badge on front control panel
     const frontBadge = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 5.0),
-      new THREE.MeshBasicMaterial({ map: createToasterLogoTexture('TEREYAÄLI Â· Ã‡Ä°FT KAÅAR') })
+      new THREE.MeshBasicMaterial({ map: createToasterLogoTexture('TEREYAĞLI · ÇİFT KAŞAR') })
     );
     frontBadge.position.set(panelX + 1.65, -3.9, 0);
     frontBadge.rotation.y = Math.PI / 2;
     this.scene.add(frontBadge);
 
-    // Giant Thermostat Knob (Termostat DÃ¼ÄŸmesi!)
+    // Giant Thermostat Knob (Termostat Düğmesi!)
     const dialPlate = new THREE.Mesh(
       new THREE.CylinderGeometry(2.7, 2.7, 0.4, 24),
       new THREE.MeshBasicMaterial({ map: createThermostatDialTexture() })
@@ -885,7 +885,7 @@ export class GameRenderer {
     knobPointer.position.set(panelX + 3.45, -3.2, 15.5);
     this.scene.add(knobPointer);
 
-    // Glowing Red "GÃœÃ‡" & Green "HAZIR" Indicator Lights
+    // Glowing Red "GÜÇ" & Green "HAZIR" Indicator Lights
     const redLed = new THREE.Mesh(
       new THREE.SphereGeometry(1.05, 14, 14),
       new THREE.MeshBasicMaterial({ color: 0xff2b2b })
@@ -916,7 +916,7 @@ export class GameRenderer {
     // Open Hinged Top Lid Group pivoting from the back hinge!
     const lidPivot = new THREE.Group();
     lidPivot.position.set(hingeX, 8.2, 0);
-    // Tilt open ~52Â° upward so it towers majestically behind the football pitch!
+    // Tilt open ~52° upward so it towers majestically behind the football pitch!
     lidPivot.rotation.z = 0.92;
     this.scene.add(lidPivot);
 
@@ -936,7 +936,7 @@ export class GameRenderer {
     // Brand logo on the top exterior of the open lid
     const topLogo = new THREE.Mesh(
       new THREE.PlaneGeometry(54, 13.5),
-      new THREE.MeshBasicMaterial({ map: createToasterLogoTexture('TÃœRK TOST MAKÄ°NESÄ° Â· ARENA') })
+      new THREE.MeshBasicMaterial({ map: createToasterLogoTexture('TÜRK TOST MAKİNESİ · ARENA') })
     );
     topLogo.position.set(lidW / 2, 6.96, 0);
     topLogo.rotation.x = -Math.PI / 2;
@@ -1525,4 +1525,3 @@ export class GameRenderer {
     this.camera.lookAt(this.cameraLookAt);
   }
 }
-

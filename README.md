@@ -16,6 +16,6 @@ Dev bir **Türk Tost Makinesinin** içinde, tereyağlı futbol sahasında kaşar
 
 ## GitHub Pages ile Yayınlama
 1. GitHub'da yeni bir **Public** repo oluştur (ör. `tost-goal`).
-2. Bu klasördeki tüm dosya ve klasörleri repoya yükle (`Add file → Upload files` veya `git push`).
+2. `Add file → Upload files` de, bu klasörün içindeki tüm dosyaları (`Ctrl+A` — hiç alt klasör yok!) seçip yükle ve **Commit changes** yap.
 3. Repo ayarlarından **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main` / `(root)` → Save** seç.
 4. ~1 dakika içinde `https://<kullanici-adin>.github.io/tost-goal/` adresinde canlı!

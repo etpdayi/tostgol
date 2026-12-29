@@ -1,4 +1,4 @@
-import { COSMETICS, DEFAULT_NAMES, GOAL_ANTHEMS } from './shared/constants.js';
+import { COSMETICS, DEFAULT_NAMES, GOAL_ANTHEMS } from './constants.js';
 import { sound } from './audio.js';
 import { GameRenderer } from './renderer.js';
 import { createP2PTransport } from './net-p2p.js';

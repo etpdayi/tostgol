@@ -8,7 +8,7 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "./vendor/three/three.module.js"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
       }
     }
   </script>
@@ -286,6 +286,15 @@
     </div>
   </div>
 
+  <script>
+    if (location.protocol === 'file:') {
+      var n = document.getElementById('toast-notify');
+      if (n) {
+        n.textContent = '⚠️ Oyunu çift tıklayarak (file://) değil, GitHub Pages linkinden aç!';
+        n.classList.remove('hidden');
+      }
+    }
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="module" src="./client.js"></script>
 </body>

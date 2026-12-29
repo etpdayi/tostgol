@@ -8,7 +8,7 @@ import {
   GOAL_ANTHEMS,
   PLAYER,
   QUICK_CHATS
-} from './shared/constants.js';
+} from './constants.js';
 
 export function sanitizeName(raw) {
   const s = String(raw || '').trim().slice(0, 18);

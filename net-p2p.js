@@ -4,7 +4,7 @@ import {
   FIXED_DT,
   GOAL_ANTHEMS,
   TICK_RATE
-} from './shared/constants.js';
+} from './constants.js';
 import {
   GameRoom,
   sanitizeCosmetic,
