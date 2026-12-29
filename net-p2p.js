@@ -9,6 +9,7 @@ import {
   GameRoom,
   sanitizeCosmetic,
   sanitizeGoalAnthem,
+  sanitizeGoalCelebration,
   sanitizeName
 } from './engine.js';
 
@@ -144,7 +145,8 @@ export function createP2PTransport(onMessage) {
       id: localId,
       name: sanitizeName(msg.name),
       cosmetic: sanitizeCosmetic(msg.cosmetic),
-      goalAnthem: sanitizeGoalAnthem(msg.goalAnthem)
+      goalAnthem: sanitizeGoalAnthem(msg.goalAnthem),
+      goalCelebration: sanitizeGoalCelebration(msg.goalCelebration)
     };
     room.addClient(hostClient, 'blue');
     room.startMatch();
@@ -174,7 +176,8 @@ export function createP2PTransport(onMessage) {
         id: localId,
         name: sanitizeName(msg.name),
         cosmetic: sanitizeCosmetic(msg.cosmetic),
-        goalAnthem: sanitizeGoalAnthem(msg.goalAnthem)
+        goalAnthem: sanitizeGoalAnthem(msg.goalAnthem),
+        goalCelebration: sanitizeGoalCelebration(msg.goalCelebration)
       };
       room.addClient(hostClient, 'blue');
       room.addSystemChat(`${hostClient.name} lobiyi kurdu! Kodu arkadaşlarına at: ${code}`);
@@ -202,7 +205,8 @@ export function createP2PTransport(onMessage) {
             id: guestId,
             name: sanitizeName(data.name),
             cosmetic: sanitizeCosmetic(data.cosmetic),
-            goalAnthem: sanitizeGoalAnthem(data.goalAnthem)
+            goalAnthem: sanitizeGoalAnthem(data.goalAnthem),
+            goalCelebration: sanitizeGoalCelebration(data.goalCelebration)
           };
           room.addClient(guestClient);
           room.addSystemChat(`${guestClient.name} lobiye katıldı!`);
@@ -275,7 +279,8 @@ export function createP2PTransport(onMessage) {
           type: 'guest_hello',
           name: sanitizeName(msg.name),
           cosmetic: sanitizeCosmetic(msg.cosmetic),
-          goalAnthem: sanitizeGoalAnthem(msg.goalAnthem)
+          goalAnthem: sanitizeGoalAnthem(msg.goalAnthem),
+          goalCelebration: sanitizeGoalCelebration(msg.goalCelebration)
         });
       });
 

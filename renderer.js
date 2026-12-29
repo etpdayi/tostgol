@@ -1347,42 +1347,131 @@ export class GameRenderer {
       const invSq = 1 / Math.sqrt(u.squash);
       u.bodyPivot.scale.set(invSq, u.squash, invSq);
 
+      // Rotation, Celebration & Flip animation
       const speed = Math.hypot(p.vx, p.vz);
-      if (p.dashTimer > 0) {
-        const progress = 1 - p.dashTimer / PLAYER.airDashDuration;
-        const flipAngle = progress * Math.PI * 2;
+      if (p.celebrating) {
+        const t = p.celebrationTime || 0;
         u.bodyPivot.rotation.set(0, p.yaw, 0);
-        u.bodyPivot.rotateX(flipAngle);
-        if (Math.random() < 0.75) {
-          this.spawnParticles(mesh.position.x, mesh.position.y + 1.0, mesh.position.z, 0xffd24d, 1, 5.5, 0.24);
+        u.bodyPivot.position.y = 1.15;
+        u.leftFoot.position.set(-0.48, -1.02, 0.05);
+        u.rightFoot.position.set(0.48, -1.02, 0.05);
+
+        if (p.celebrating === 'siuu') {
+          // 🐐 SIUUU! Leap + 360° Spin + Power Slam Shockwave + Heroic Chest-Puff Stance!
+          if (t < 0.45) {
+            const k = t / 0.45;
+            u.bodyPivot.position.y = 1.15 + Math.sin(k * Math.PI) * 4.4;
+            u.bodyPivot.rotation.y = p.yaw + k * Math.PI * 2;
+            u.bodyPivot.scale.set(0.88, 1.3, 0.88);
+          } else if (t < 0.62) {
+            if (!u.celebBurstDone) {
+              u.celebBurstDone = true;
+              this.spawnShockwave(mesh.position.x, 0.3, mesh.position.z, 0, 1, 0xffd02b);
+              this.spawnParticles(mesh.position.x, 0.6, mesh.position.z, 0xffe45e, 26, 15, 0.32);
+            }
+            u.bodyPivot.scale.set(1.26, 0.72, 1.26);
+            u.leftFoot.position.x = -0.78;
+            u.rightFoot.position.x = 0.78;
+          } else {
+            const bounce = Math.abs(Math.sin((t - 0.62) * 8)) * 0.25;
+            u.bodyPivot.position.y = 1.15 + bounce;
+            u.bodyPivot.scale.set(1.22, 1.18, 1.22);
+            u.bodyPivot.rotation.x = -0.26;
+            u.leftFoot.position.x = -0.74;
+            u.rightFoot.position.x = 0.74;
+            if (Math.random() < 0.45) {
+              this.spawnParticles(mesh.position.x, mesh.position.y + 2.4, mesh.position.z, 0xffd700, 1, 7, 0.24);
+            }
+          }
+        } else if (p.celebrating === 'halay') {
+          // 🇹🇷 Tost Halayı! Lively rhythmic Turkish bounce, shoulder-shimmy, footwork & twirls!
+          u.bodyPivot.position.y = 1.15 + Math.abs(Math.sin(t * 11)) * 0.95;
+          const twirl = Math.floor(t / 0.9) * Math.PI * 2 + Math.min(1, (t % 0.9) / 0.25) * 0;
+          u.bodyPivot.rotation.y = p.yaw + Math.sin(t * 11) * 0.55 + (t > 1.1 && t < 1.6 ? ((t - 1.1) / 0.5) * Math.PI * 2 : twirl * 0);
+          u.bodyPivot.rotation.z = Math.sin(t * 22) * 0.36;
+          u.bodyPivot.scale.set(1.06, 1.04 + Math.sin(t * 22) * 0.08, 1.06);
+          u.leftFoot.position.set(-0.52, -1.02 + Math.max(0, Math.sin(t * 16)) * 0.32, Math.sin(t * 16) * 0.4);
+          u.rightFoot.position.set(0.52, -1.02 + Math.max(0, -Math.sin(t * 16)) * 0.32, -Math.sin(t * 16) * 0.4);
+          if (Math.random() < 0.55) {
+            const ang = t * 8;
+            this.spawnParticles(
+              mesh.position.x + Math.cos(ang) * 1.4,
+              mesh.position.y + 1.4,
+              mesh.position.z + Math.sin(ang) * 1.4,
+              Math.random() < 0.5 ? 0xff4d4d : 0xffe45e,
+              1,
+              6,
+              0.24
+            );
+          }
+        } else if (p.celebrating === 'takla') {
+          // 🤸 Takla + Breakdance Headspin! Double backflip into tornado upside-down spin!
+          if (t < 0.78) {
+            const k = t / 0.78;
+            u.bodyPivot.position.y = 1.15 + Math.sin(k * Math.PI) * 5.2;
+            u.bodyPivot.rotation.x = -k * Math.PI * 4;
+            if (Math.random() < 0.75) {
+              this.spawnParticles(mesh.position.x, u.bodyPivot.position.y, mesh.position.z, 0xffae2b, 1, 6, 0.25);
+            }
+          } else {
+            if (!u.celebBurstDone) {
+              u.celebBurstDone = true;
+              this.spawnShockwave(mesh.position.x, 0.3, mesh.position.z, 0, 1, 0xfff08a);
+            }
+            const spinT = t - 0.78;
+            u.bodyPivot.position.y = 1.25;
+            u.bodyPivot.rotation.x = Math.PI; // Upside-down on its head!
+            u.bodyPivot.rotation.y = p.yaw + spinT * 18;
+            u.leftFoot.position.set(-0.62, -1.15 + Math.sin(spinT * 20) * 0.2, 0.25);
+            u.rightFoot.position.set(0.62, -1.15 - Math.sin(spinT * 20) * 0.2, -0.25);
+            if (Math.random() < 0.7) {
+              this.spawnParticles(mesh.position.x, 0.4, mesh.position.z, 0xfff08a, 1, 9, 0.24);
+            }
+          }
         }
       } else {
-        u.bodyPivot.rotation.y = p.yaw;
-        const targetPitch = p.sprinting ? 0.28 : p.sliding ? -0.14 : speed > 1 ? 0.1 : 0;
-        u.bodyPivot.rotation.x += (targetPitch - u.bodyPivot.rotation.x) * Math.min(1, dt * 14);
+        u.celebBurstDone = false;
+        u.bodyPivot.position.y = 1.15;
+        u.leftFoot.position.x = -0.48;
+        u.leftFoot.position.y = -1.02;
+        u.rightFoot.position.x = 0.48;
+        u.rightFoot.position.y = -1.02;
 
-        if (p.grounded && speed > 1.2) {
-          u.walkCycle += dt * (p.sprinting ? 18 : 11);
-          u.bodyPivot.rotation.z = p.sliding ? Math.sin(nowSec * 12) * 0.22 : Math.sin(u.walkCycle) * 0.12;
-          u.leftFoot.position.z = Math.sin(u.walkCycle) * 0.35;
-          u.rightFoot.position.z = -Math.sin(u.walkCycle) * 0.35;
+        if (p.dashTimer > 0) {
+          const progress = 1 - p.dashTimer / PLAYER.airDashDuration;
+          const flipAngle = progress * Math.PI * 2;
+          u.bodyPivot.rotation.set(0, p.yaw, 0);
+          u.bodyPivot.rotateX(flipAngle);
+          if (Math.random() < 0.75) {
+            this.spawnParticles(mesh.position.x, mesh.position.y + 1.0, mesh.position.z, 0xffd24d, 1, 5.5, 0.24);
+          }
         } else {
-          u.bodyPivot.rotation.z *= 0.85;
-          u.leftFoot.position.z *= 0.85;
-          u.rightFoot.position.z *= 0.85;
-        }
+          u.bodyPivot.rotation.y = p.yaw;
+          const targetPitch = p.sprinting ? 0.28 : p.sliding ? -0.14 : speed > 1 ? 0.1 : 0;
+          u.bodyPivot.rotation.x += (targetPitch - u.bodyPivot.rotation.x) * Math.min(1, dt * 14);
 
-        // Golden melted butter splash droplets when sliding or sprinting on the buttery pitch!
-        if (p.grounded && (p.sliding || p.sprinting) && Math.random() < (p.sliding ? 0.75 : 0.45)) {
-          this.spawnParticles(
-            mesh.position.x - Math.sin(p.yaw) * 0.7,
-            mesh.position.y + 0.25,
-            mesh.position.z - Math.cos(p.yaw) * 0.7,
-            p.sliding ? 0xfff08a : 0xffbd2e,
-            1,
-            p.sliding ? 6.5 : 4.5,
-            0.24
-          );
+          if (p.grounded && speed > 1.2) {
+            u.walkCycle += dt * (p.sprinting ? 18 : 11);
+            u.bodyPivot.rotation.z = p.sliding ? Math.sin(nowSec * 12) * 0.22 : Math.sin(u.walkCycle) * 0.12;
+            u.leftFoot.position.z = Math.sin(u.walkCycle) * 0.35;
+            u.rightFoot.position.z = -Math.sin(u.walkCycle) * 0.35;
+          } else {
+            u.bodyPivot.rotation.z *= 0.85;
+            u.leftFoot.position.z *= 0.85;
+            u.rightFoot.position.z *= 0.85;
+          }
+
+          if (p.grounded && (p.sliding || p.sprinting) && Math.random() < (p.sliding ? 0.75 : 0.45)) {
+            this.spawnParticles(
+              mesh.position.x - Math.sin(p.yaw) * 0.7,
+              mesh.position.y + 0.25,
+              mesh.position.z - Math.cos(p.yaw) * 0.7,
+              p.sliding ? 0xfff08a : 0xffbd2e,
+              1,
+              p.sliding ? 6.5 : 4.5,
+              0.24
+            );
+          }
         }
       }
     }
@@ -1394,8 +1483,11 @@ export class GameRenderer {
       }
     }
 
-    // Update Camera (Stylized multi-angle director during Goal Replay!)
-    if (state.phase === 'goal_replay' && state.replay) {
+    // Update Camera (Hero Celebration Cam -> Stylized Replay Director -> Normal Gameplay Cam!)
+    if (state.phase === 'goal_celebration' && state.celebration?.scorerId) {
+      this.lastReplayCut = -1;
+      this.updateCelebrationCamera(dt, state);
+    } else if (state.phase === 'goal_replay' && state.replay) {
       this.updateReplayCamera(dt, state);
     } else {
       this.lastReplayCut = -1;
@@ -1407,6 +1499,30 @@ export class GameRenderer {
       this.updateCamera(dt, localPlayer);
     }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  updateCelebrationCamera(dt, state) {
+    const scorerId = state.celebration.scorerId;
+    const scorer = state.players.find((p) => p.id === scorerId);
+    const mesh = this.playerMeshes.get(scorerId);
+    if (!scorer || !mesh) {
+      this.updateCamera(dt, null);
+      return;
+    }
+
+    const t = scorer.celebrationTime || 0;
+    const angle = scorer.yaw + Math.sin(t * 1.35) * 0.45;
+    const dist = 9.8;
+    const camX = Math.max(-ARENA.halfWidth + 4, Math.min(ARENA.halfWidth - 4, mesh.position.x + Math.sin(angle) * dist));
+    const camZ = Math.max(-ARENA.halfLength + 4, Math.min(ARENA.halfLength - 4, mesh.position.z + Math.cos(angle) * dist));
+    const desiredPos = new THREE.Vector3(camX, 4.3, camZ);
+    const desiredLook = new THREE.Vector3(mesh.position.x, 2.2, mesh.position.z);
+
+    this.camera.position.lerp(desiredPos, Math.min(1, dt * 7.5));
+    this.cameraLookAt.lerp(desiredLook, Math.min(1, dt * 10));
+    this.camera.fov += (52 - this.camera.fov) * Math.min(1, dt * 8);
+    this.camera.updateProjectionMatrix();
+    this.camera.lookAt(this.cameraLookAt);
   }
 
   updateReplayCamera(dt, state) {

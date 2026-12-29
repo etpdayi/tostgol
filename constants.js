@@ -127,3 +127,10 @@ export const GOAL_ANTHEMS = [
   { id: 'nossa_nossa', name: '🇧🇷 Nossa Nossa', url: './nossa_nossa.mp3' },
   { id: 'none', name: '📢 Sadece Gol Sesi', url: null }
 ];
+
+export const GOAL_CELEBRATIONS = [
+  { id: 'siuu', name: '🐐 SIUUU!' },
+  { id: 'halay', name: '🇹🇷 Tost Halayı' },
+  { id: 'takla', name: '🤸 Takla + Headspin' },
+  { id: 'random', name: '🎲 Rastgele' }
+];

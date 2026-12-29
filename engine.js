@@ -6,6 +6,7 @@ import {
   COSMETICS,
   DEFAULT_SETTINGS,
   GOAL_ANTHEMS,
+  GOAL_CELEBRATIONS,
   PLAYER,
   QUICK_CHATS
 } from './constants.js';
@@ -23,6 +24,10 @@ export function sanitizeCosmetic(raw) {
 
 export function sanitizeGoalAnthem(raw) {
   return GOAL_ANTHEMS.some((a) => a.id === raw) ? raw : 'askin_olayim';
+}
+
+export function sanitizeGoalCelebration(raw) {
+  return GOAL_CELEBRATIONS.some((c) => c.id === raw) ? raw : 'siuu';
 }
 
 export function sanitizeSettings(raw, prev = DEFAULT_SETTINGS) {
@@ -118,7 +123,7 @@ export class GameRoom {
     this.clients.set(client.id, client);
 
     if (this.phase !== 'lobby' && this.phase !== 'match_end' && (team === 'blue' || team === 'red')) {
-      this.spawnEntityForMember(client.id, client.name, team, false, client.cosmetic, 0, 0, client.goalAnthem);
+      this.spawnEntityForMember(client.id, client.name, team, false, client.cosmetic, 0, 0, client.goalAnthem, client.goalCelebration);
     }
 
     this.broadcastLobbyState();
@@ -210,7 +215,7 @@ export class GameRoom {
     };
   }
 
-  spawnEntityForMember(id, name, team, isBot, cosmetic, slotIndex, roleIndex = 0, goalAnthem = 'askin_olayim') {
+  spawnEntityForMember(id, name, team, isBot, cosmetic, slotIndex, roleIndex = 0, goalAnthem = 'askin_olayim', goalCelebration = 'siuu') {
     const sp = this.getSpawnPoint(team, slotIndex);
     const prev = this.entities.get(id);
     this.entities.set(id, {
@@ -221,6 +226,9 @@ export class GameRoom {
       roleIndex,
       cosmetic,
       goalAnthem: sanitizeGoalAnthem(goalAnthem),
+      goalCelebration: sanitizeGoalCelebration(goalCelebration),
+      celebrationType: null,
+      celebrationTime: 0,
       x: sp.x,
       y: sp.y,
       z: sp.z,
@@ -284,11 +292,12 @@ export class GameRoom {
     const breadIds = COSMETICS.breadStyles.map((b) => b.id);
     const toppingIds = COSMETICS.toppings.map((t) => t.id);
     const playableAnthems = GOAL_ANTHEMS.filter((a) => a.url);
+    const celebChoices = ['siuu', 'halay', 'takla'];
 
     const setupTeam = (humans, team) => {
       let slot = 0;
       for (const h of humans) {
-        this.spawnEntityForMember(h.id, h.name, team, false, h.cosmetic, slot, slot, h.goalAnthem);
+        this.spawnEntityForMember(h.id, h.name, team, false, h.cosmetic, slot, slot, h.goalAnthem, h.goalCelebration);
         const ent = this.entities.get(h.id);
         ent.lastJumpSeq = h.input.jumpSeq;
         slot++;
@@ -302,8 +311,9 @@ export class GameRoom {
           topping: toppingIds[(botNameIdx + 1) % toppingIds.length]
         };
         const botAnthem = playableAnthems[botNameIdx % playableAnthems.length]?.id || 'askin_olayim';
+        const botCeleb = celebChoices[botNameIdx % celebChoices.length];
         botNameIdx++;
-        this.spawnEntityForMember(botId, botName, team, true, cosmetic, slot, i, botAnthem);
+        this.spawnEntityForMember(botId, botName, team, true, cosmetic, slot, i, botAnthem, botCeleb);
         slot++;
       }
     };
@@ -354,6 +364,8 @@ export class GameRoom {
       ent.jumpBufferTimer = 0;
       ent.canAirDash = false;
       ent.dashTimer = 0;
+      ent.celebrationType = null;
+      ent.celebrationTime = 0;
     }
   }
 
@@ -400,6 +412,12 @@ export class GameRoom {
         const ent = this.entities.get(clientId);
         if (ent) ent.goalAnthem = client.goalAnthem;
         this.broadcastLobbyState();
+        break;
+      }
+      case 'update_goal_celebration': {
+        client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
+        const ent = this.entities.get(clientId);
+        if (ent) ent.goalCelebration = client.goalCelebration;
         break;
       }
       case 'update_settings': {
@@ -478,6 +496,8 @@ export class GameRoom {
         dashTimer: Math.round(p.dashTimer * 1000) / 1000,
         dashDirX: Math.round(p.dashDirX * 1000) / 1000,
         dashDirZ: Math.round(p.dashDirZ * 1000) / 1000,
+        celebrating: p.celebrationType || null,
+        celebrationTime: Math.round((p.celebrationTime || 0) * 1000) / 1000,
         goals: p.goals
       });
     }
@@ -700,6 +720,10 @@ export class GameRoom {
 
     const entityList = Array.from(this.entities.values());
     for (const p of entityList) {
+      if (isCelebration && p.celebrationType) {
+        p.celebrationTime = (p.celebrationTime || 0) + dt;
+        continue;
+      }
       let input;
       if (p.isBot) {
         input = isCelebration
@@ -1195,6 +1219,16 @@ export class GameRoom {
       ? { id: anthemObj.id, name: anthemObj.name, url: anthemObj.url }
       : null;
 
+    const celebPool = ['siuu', 'halay', 'takla'];
+    const rawCeleb = scorerEntity ? scorerEntity.goalCelebration : 'siuu';
+    const chosenCeleb = rawCeleb === 'random'
+      ? celebPool[Math.floor(Math.random() * celebPool.length)]
+      : (celebPool.includes(rawCeleb) ? rawCeleb : 'siuu');
+    const celebObj = GOAL_CELEBRATIONS.find((c) => c.id === chosenCeleb) || GOAL_CELEBRATIONS[0];
+    const celebration = scorerEntity
+      ? { scorerId: scorerEntity.id, type: chosenCeleb, name: celebObj.name }
+      : null;
+
     this.lastGoalInfo = {
       scoringTeam,
       scorerId: ball.lastTouchedBy || null,
@@ -1202,12 +1236,28 @@ export class GameRoom {
       isOwnGoal: Boolean(isOwnGoal),
       speedKmh,
       goalAnthem,
+      celebration,
       goalPos: { x: ball.x, y: ball.y, z: ball.z }
     };
 
     this.replayGoalFrameIndex = this.replayBuffer.length;
 
+    if (scorerEntity) {
+      // Plant the celebrating scorer heroically inside the pitch facing the center!
+      scorerEntity.vx = 0;
+      scorerEntity.vy = 0;
+      scorerEntity.vz = 0;
+      scorerEntity.y = 0;
+      scorerEntity.grounded = true;
+      scorerEntity.x = Math.max(-ARENA.halfWidth + 8, Math.min(ARENA.halfWidth - 8, scorerEntity.x));
+      scorerEntity.z = Math.max(-ARENA.halfLength + 9, Math.min(ARENA.halfLength - 9, scorerEntity.z));
+      scorerEntity.yaw = Math.atan2(-scorerEntity.x, -scorerEntity.z);
+      scorerEntity.celebrationType = chosenCeleb;
+      scorerEntity.celebrationTime = 0;
+    }
+
     for (const p of this.entities.values()) {
+      if (scorerEntity && p.id === scorerEntity.id) continue;
       const dx = p.x - ball.x;
       const dy = p.y + 1 - ball.y;
       const dz = p.z - ball.z;
@@ -1220,7 +1270,7 @@ export class GameRoom {
     }
 
     this.phase = 'goal_celebration';
-    this.phaseTimer = 1.4;
+    this.phaseTimer = 2.6;
     this.events.push({
       type: 'goal',
       ...this.lastGoalInfo,
@@ -1288,6 +1338,8 @@ export class GameRoom {
         dashTimer: Math.round(p.dashTimer * 1000) / 1000,
         dashDirX: Math.round(p.dashDirX * 1000) / 1000,
         dashDirZ: Math.round(p.dashDirZ * 1000) / 1000,
+        celebrating: p.celebrationType || null,
+        celebrationTime: Math.round((p.celebrationTime || 0) * 1000) / 1000,
         goals: p.goals
       });
     }
@@ -1309,6 +1361,7 @@ export class GameRoom {
       },
       players,
       pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
+      celebration: this.phase === 'goal_celebration' ? (this.lastGoalInfo?.celebration || null) : null,
       events: this.events
     });
     this.events = [];

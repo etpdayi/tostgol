@@ -1,4 +1,4 @@
-import { COSMETICS, DEFAULT_NAMES, GOAL_ANTHEMS } from './constants.js';
+import { COSMETICS, DEFAULT_NAMES, GOAL_ANTHEMS, GOAL_CELEBRATIONS } from './constants.js';
 import { sound } from './audio.js';
 import { GameRenderer } from './renderer.js';
 import { createP2PTransport } from './net-p2p.js';
@@ -16,6 +16,7 @@ const inputName = document.getElementById('input-name');
 const breadPicker = document.getElementById('bread-picker');
 const toppingPicker = document.getElementById('topping-picker');
 const goalAnthemPicker = document.getElementById('goal-anthem-picker');
+const goalCelebrationPicker = document.getElementById('goal-celebration-picker');
 const btnPreviewAnthem = document.getElementById('btn-preview-anthem');
 const inputRoomCode = document.getElementById('input-room-code');
 
@@ -88,11 +89,13 @@ const savedName = localStorage.getItem('tost_name') || DEFAULT_NAMES[Math.floor(
 const savedBread = localStorage.getItem('tost_bread') || 'altin';
 const savedTopping = localStorage.getItem('tost_topping') || 'kasar';
 const savedAnthem = localStorage.getItem('tost_goal_anthem') || 'askin_olayim';
+const savedCelebration = localStorage.getItem('tost_goal_celebration') || 'siuu';
 
 const profile = {
   name: savedName,
   cosmetic: { bread: savedBread, topping: savedTopping },
-  goalAnthem: savedAnthem
+  goalAnthem: savedAnthem,
+  goalCelebration: savedCelebration
 };
 inputName.value = profile.name;
 
@@ -205,6 +208,23 @@ function renderGoalAnthemPicker() {
 }
 renderGoalAnthemPicker();
 
+function renderGoalCelebrationPicker() {
+  goalCelebrationPicker.innerHTML = '';
+  for (const c of GOAL_CELEBRATIONS) {
+    const btn = document.createElement('button');
+    btn.className = `chip ${profile.goalCelebration === c.id ? 'active' : ''}`;
+    btn.textContent = c.name;
+    btn.onclick = () => {
+      profile.goalCelebration = c.id;
+      localStorage.setItem('tost_goal_celebration', c.id);
+      renderGoalCelebrationPicker();
+      send({ type: 'update_goal_celebration', goalCelebration: c.id });
+    };
+    goalCelebrationPicker.appendChild(btn);
+  }
+}
+renderGoalCelebrationPicker();
+
 btnPreviewAnthem.onclick = () => {
   const cur = availableGoalAnthems.find((a) => a.id === profile.goalAnthem);
   if (!cur) return;
@@ -303,7 +323,8 @@ function handleServerMessage(msg) {
           code: inviteRoom.toUpperCase(),
           name: profile.name,
           cosmetic: profile.cosmetic,
-          goalAnthem: profile.goalAnthem
+          goalAnthem: profile.goalAnthem,
+          goalCelebration: profile.goalCelebration
         });
       }
       break;
@@ -414,11 +435,12 @@ function handleStateEvents(events) {
         0.38
       );
       const teamText = ev.scoringTeam === 'blue' ? 'MAVİ TAKIM GOLÜ!' : 'KIRMIZI TAKIM GOLÜ!';
+      const celebTag = ev.celebration ? ` · ${ev.celebration.name}` : '';
       const anthemTag = ev.goalAnthem ? ` · 🎵 ${ev.goalAnthem.name}` : '';
       const subText = ev.isOwnGoal
         ? `${ev.scorerName} (Kendi Kalesine!) · ${ev.speedKmh} km/h${anthemTag}`
-        : `⚽ ${ev.scorerName} · ${ev.speedKmh} km/h${anthemTag}`;
-      showBanner('GOOOOL!', `${teamText} — ${subText}`, 1350);
+        : `⚽ ${ev.scorerName} · ${ev.speedKmh} km/h${celebTag}${anthemTag}`;
+      showBanner('GOOOOL!', `${teamText} — ${subText}`, 2400);
     } else if (ev.type === 'replay_goal_impact') {
       sound.playKick(1.0, true);
       renderer.triggerGoalFlash(ev.scoringTeam);
@@ -520,12 +542,12 @@ function showMatchEnd(data) {
 // ---- UI Button Wiring ----
 document.getElementById('btn-quick-solo').onclick = () => {
   sound.unlock();
-  send({ type: 'quick_solo', name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem });
+  send({ type: 'quick_solo', name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
 };
 
 document.getElementById('btn-create-lobby').onclick = () => {
   sound.unlock();
-  send({ type: 'create_lobby', name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem });
+  send({ type: 'create_lobby', name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
 };
 
 document.getElementById('btn-join-code').onclick = () => {
@@ -535,7 +557,7 @@ document.getElementById('btn-join-code').onclick = () => {
     showNotify('Önce bir oda kodu gir!');
     return;
   }
-  send({ type: 'join_lobby', code, name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem });
+  send({ type: 'join_lobby', code, name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
 };
 
 document.getElementById('btn-copy-invite').onclick = async () => {
