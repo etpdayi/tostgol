@@ -27,6 +27,8 @@ const teamSpecList = document.getElementById('team-spec-list');
 const selDuration = document.getElementById('sel-duration');
 const selScoreLimit = document.getElementById('sel-score-limit');
 const selBotFill = document.getElementById('sel-bot-fill');
+const selMapSize = document.getElementById('sel-map-size');
+const selGoalSize = document.getElementById('sel-goal-size');
 const hostOnlyTag = document.getElementById('host-only-tag');
 const lobbyChatLog = document.getElementById('lobby-chat-log');
 const lobbyChatForm = document.getElementById('lobby-chat-form');
@@ -42,8 +44,11 @@ const hudStaminaNum = document.getElementById('hud-stamina-num');
 const hudStaminaFill = document.getElementById('hud-stamina-fill');
 const hudAirDashBadge = document.getElementById('hud-airdash-badge');
 const hudControls = document.getElementById('hud-controls');
+const sliderPopoverSens = document.getElementById('slider-popover-sens');
+const lblPopoverSens = document.getElementById('lbl-popover-sens');
+const btnMutePopover = document.getElementById('btn-mute-popover');
 const btnCamMode = document.getElementById('btn-cam-mode');
-const btnMute = document.getElementById('btn-mute');
+const hudPing = document.getElementById('hud-ping');
 const ballIndicator = document.getElementById('ball-indicator');
 const quickChatFeed = document.getElementById('quick-chat-feed');
 const centerBanner = document.getElementById('center-banner');
@@ -79,6 +84,43 @@ const renderer = new GameRenderer(canvas);
 let myId = null;
 let currentLobby = null;
 let latestGameState = null;
+const rosterById = new Map();
+let lastInputKey = '';
+let lastInputSentAt = 0;
+
+const MOVE_KEYS = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'ShiftLeft', 'ShiftRight'
+]);
+
+function hydrateStatePlayers(state) {
+  if (!state || !Array.isArray(state.players)) return;
+  for (const p of state.players) {
+    if (p.name) {
+      rosterById.set(p.id, {
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        isBot: p.isBot,
+        cosmetic: p.cosmetic
+      });
+    } else {
+      const meta = rosterById.get(p.id);
+      if (meta) {
+        p.name = meta.name;
+        p.team = meta.team;
+        p.isBot = meta.isBot;
+        p.cosmetic = meta.cosmetic;
+      } else {
+        p.name = p.name || 'Tost';
+        p.team = p.team || 'blue';
+        p.isBot = Boolean(p.isBot);
+        p.cosmetic = p.cosmetic || { bread: 'altin', topping: 'kasar' };
+      }
+    }
+  }
+}
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
 let bannerHideTimeout = null;
@@ -141,6 +183,7 @@ function setScreen(which) {
   if (which !== 'game') {
     sound.stopGoalAnthem(0.2);
     soundWidget.classList.remove('hidden');
+    renderer.exitPointerLockSafe();
   }
   if (which === 'game' && document.activeElement) {
     document.activeElement.blur();
@@ -249,10 +292,17 @@ function renderLobby(lobby) {
   selDuration.disabled = !isHost;
   selScoreLimit.disabled = !isHost;
   selBotFill.disabled = !isHost;
+  selMapSize.disabled = !isHost;
+  selGoalSize.disabled = !isHost;
 
   selDuration.value = String(lobby.settings.durationSec);
   selScoreLimit.value = String(lobby.settings.scoreLimit);
   selBotFill.value = lobby.settings.botFill;
+  selMapSize.value = lobby.settings.mapSize || 'normal';
+  selGoalSize.value = lobby.settings.goalSize || 'normal';
+
+  // Live preview of selected stadium & goal size right behind the lobby!
+  renderer.rebuildArena(selMapSize.value, selGoalSize.value);
 
   btnStartMatch.classList.toggle('hidden', !isHost);
   waitingHostMsg.classList.toggle('hidden', isHost);
@@ -269,7 +319,29 @@ function renderLobby(lobby) {
     if (anthemObj && anthemObj.url) tags.push(anthemObj.name);
     if (p.isHost) tags.push('👑 Lider');
     if (p.id === myId) tags.push('Sen');
-    el.innerHTML = `<span>🍞 ${p.name}</span><span class="pill-small">${tags.join(' · ') || 'Oyuncu'}</span>`;
+
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = `🍞 ${p.name}`;
+
+    const rightWrap = document.createElement('span');
+    rightWrap.className = 'player-pill-right';
+
+    const tagSpan = document.createElement('span');
+    tagSpan.className = 'pill-small';
+    tagSpan.textContent = tags.join(' · ') || 'Oyuncu';
+    rightWrap.appendChild(tagSpan);
+
+    if (isHost && p.id !== myId) {
+      const kickBtn = document.createElement('button');
+      kickBtn.className = 'btn-kick';
+      kickBtn.textContent = '👢 At';
+      kickBtn.title = `${p.name} oyuncusunu lobiden at`;
+      kickBtn.onclick = () => send({ type: 'kick_player', targetId: p.id });
+      rightWrap.appendChild(kickBtn);
+    }
+
+    el.appendChild(nameSpan);
+    el.appendChild(rightWrap);
     if (p.team === 'blue') teamBlueList.appendChild(el);
     else if (p.team === 'red') teamRedList.appendChild(el);
     else teamSpecList.appendChild(el);
@@ -352,11 +424,52 @@ function handleServerMessage(msg) {
     case 'left_lobby':
       currentLobby = null;
       latestGameState = null;
+      rosterById.clear();
+      lastInputKey = '';
+      hudPing.classList.add('hidden');
       setScreen('home');
       break;
 
+    case 'kicked':
+      currentLobby = null;
+      latestGameState = null;
+      rosterById.clear();
+      lastInputKey = '';
+      hudPing.classList.add('hidden');
+      setScreen('home');
+      showNotify(msg.message || 'Lobiden atıldın!', 4200);
+      break;
+
     case 'match_started':
+      lastInputKey = '';
+      lastInputSentAt = 0;
       setScreen('game');
+      break;
+
+    case 'roster':
+      if (Array.isArray(msg.players)) {
+        rosterById.clear();
+        for (const p of msg.players) {
+          rosterById.set(p.id, p);
+        }
+      }
+      break;
+
+    case 'net_stats':
+      hudPing.classList.remove('ping-good', 'ping-warn', 'ping-bad');
+      if (msg.mode === 'solo') {
+        hudPing.classList.add('hidden');
+      } else if (msg.mode === 'host') {
+        hudPing.classList.remove('hidden');
+        hudPing.textContent = '🏠 Host (0 ms)';
+        hudPing.title = 'Oda lideri sensin';
+        hudPing.classList.add('ping-good');
+      } else {
+        hudPing.classList.remove('hidden');
+        hudPing.textContent = `📶 ${msg.ping} ms`;
+        hudPing.title = msg.fastChannel ? 'Ağ Gecikmesi (Hızlı Kanal: Açık)' : 'Ağ Gecikmesi (Standart Kanal)';
+        hudPing.classList.add(msg.ping < 60 ? 'ping-good' : msg.ping < 120 ? 'ping-warn' : 'ping-bad');
+      }
       break;
 
     case 'chat':
@@ -367,7 +480,12 @@ function handleServerMessage(msg) {
       pushQuickChat(msg.sender, msg.text, msg.team);
       break;
 
+    case 'state_events':
+      handleStateEvents(msg.events || []);
+      break;
+
     case 'state':
+      hydrateStatePlayers(msg);
       latestGameState = msg;
       handleStateEvents(msg.events || []);
       updateHud(msg);
@@ -584,6 +702,8 @@ function emitSettings() {
       durationSec: Number(selDuration.value),
       scoreLimit: Number(selScoreLimit.value),
       botFill: selBotFill.value,
+      mapSize: selMapSize.value,
+      goalSize: selGoalSize.value,
       isPublic: true
     }
   });
@@ -591,6 +711,8 @@ function emitSettings() {
 selDuration.onchange = emitSettings;
 selScoreLimit.onchange = emitSettings;
 selBotFill.onchange = emitSettings;
+selMapSize.onchange = emitSettings;
+selGoalSize.onchange = emitSettings;
 
 lobbyChatForm.onsubmit = (e) => {
   e.preventDefault();
@@ -625,24 +747,33 @@ function updateCameraModeButton() {
   const labels = {
     follow: '📷 Takip',
     ball: '📷 Top',
-    stadium: '📷 Saha'
+    stadium: '📷 Saha',
+    free: '🎥 Fare'
   };
   btnCamMode.textContent = labels[renderer.cameraMode] || '📷 Takip';
 }
 
 btnCamMode.onclick = () => {
-  const order = ['follow', 'ball', 'stadium'];
+  const order = ['follow', 'ball', 'stadium', 'free'];
   const next = order[(order.indexOf(renderer.cameraMode) + 1) % order.length];
   renderer.cycleCameraMode(next);
   updateCameraModeButton();
   btnCamMode.blur();
 };
 
-btnMute.onclick = () => {
-  const muted = sound.toggleMute();
-  btnMute.textContent = muted ? '🔇 Sessiz' : '🔊 Ses';
-  btnMute.blur();
-};
+function updateMuteUI(muted) {
+  if (btnMutePopover) {
+    btnMutePopover.textContent = muted ? '🔇 Sesi Aç (M)' : '🔊 Sesi Kapat (M)';
+  }
+}
+
+if (btnMutePopover) {
+  btnMutePopover.onclick = () => {
+    const muted = sound.toggleMute();
+    updateMuteUI(muted);
+    btnMutePopover.blur();
+  };
+}
 
 // ---- Minimal Sound Volume Widget Wiring ----
 const initGoalPct = Math.round(sound.goalAnthemVolume * 100);
@@ -678,6 +809,23 @@ sliderSfxVol.oninput = () => {
   sound.setSfxVolume(pct / 100);
 };
 
+// Free Cam Sensitivity slider inside Settings popover
+function syncSensUI(mult) {
+  const pct = String(Math.round(mult * 100));
+  const txt = `${mult.toFixed(1)}x`;
+  if (sliderPopoverSens) sliderPopoverSens.value = pct;
+  if (lblPopoverSens) lblPopoverSens.textContent = txt;
+}
+syncSensUI(renderer.freeCamSensitivity);
+
+if (sliderPopoverSens) {
+  sliderPopoverSens.oninput = () => {
+    const saved = renderer.setFreeCamSensitivity(Number(sliderPopoverSens.value) / 100);
+    syncSensUI(saved);
+  };
+  sliderPopoverSens.onchange = () => sliderPopoverSens.blur();
+}
+
 window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 
 // ---- Keyboard Input & Camera-Relative Movement ----
@@ -706,11 +854,25 @@ function buildInputPayload() {
 
   return {
     type: 'input',
-    moveX,
-    moveZ,
+    moveX: Math.round(moveX * 1000) / 1000,
+    moveZ: Math.round(moveZ * 1000) / 1000,
     sprint: keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'),
     jumpSeq
   };
+}
+
+function sendInputIfNeeded(force = false, urgent = false) {
+  if (!isInMatch) return;
+  const payload = buildInputPayload();
+  const key = `${payload.moveX}|${payload.moveZ}|${payload.sprint ? 1 : 0}|${payload.jumpSeq}`;
+  const now = performance.now();
+  if (!force && key === lastInputKey && now - lastInputSentAt < 120) {
+    return;
+  }
+  lastInputKey = key;
+  lastInputSentAt = now;
+  if (urgent) payload._urgent = true;
+  send(payload);
 }
 
 window.addEventListener('keydown', (e) => {
@@ -721,6 +883,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
   }
 
+  const wasDown = keysDown.has(e.code);
   keysDown.add(e.code);
 
   if (isInMatch && e.code === 'Space' && !e.repeat) {
@@ -728,12 +891,17 @@ window.addEventListener('keydown', (e) => {
       send({ type: 'skip_replay' });
     } else {
       jumpSeq++;
-      send(buildInputPayload());
+      sendInputIfNeeded(true, true);
     }
+  } else if (isInMatch && !wasDown && MOVE_KEYS.has(e.code)) {
+    sendInputIfNeeded(false, false);
   }
 
   if (isInMatch && !e.repeat) {
-    if (e.code === 'KeyC') {
+    if (e.code === 'KeyF') {
+      renderer.toggleFreeCam();
+      updateCameraModeButton();
+    } else if (e.code === 'KeyC') {
       renderer.cycleCameraMode(renderer.cameraMode === 'ball' ? 'follow' : 'ball');
       updateCameraModeButton();
     } else if (e.code === 'KeyV') {
@@ -741,7 +909,7 @@ window.addEventListener('keydown', (e) => {
       updateCameraModeButton();
     } else if (e.code === 'KeyM') {
       const muted = sound.toggleMute();
-      btnMute.textContent = muted ? '🔇 Sessiz' : '🔊 Ses';
+      updateMuteUI(muted);
     } else if (e.code === 'KeyH') {
       hudControls.classList.toggle('hidden');
     } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) {
@@ -752,16 +920,22 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   keysDown.delete(e.code);
+  if (isInMatch && MOVE_KEYS.has(e.code)) {
+    sendInputIfNeeded(false, false);
+  }
 });
 
 window.addEventListener('blur', () => {
   keysDown.clear();
+  if (isInMatch) {
+    sendInputIfNeeded(true, false);
+  }
 });
 
 setInterval(() => {
   if (!isInMatch) return;
-  send(buildInputPayload());
-}, 1000 / 60);
+  sendInputIfNeeded(false, false);
+}, 1000 / 30);
 
 // ---- Render Loop ----
 let lastTime = performance.now();
@@ -770,7 +944,7 @@ function animate(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
-  renderer.update(dt, latestGameState, myId, isInMatch);
+  renderer.update(dt, latestGameState, myId, isInMatch, keysDown);
 
   if (isInMatch && latestGameState) {
     const ind = renderer.getBallScreenIndicator();

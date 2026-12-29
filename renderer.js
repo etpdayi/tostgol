@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, BALL, BOOST_PADS, COSMETICS, PLAYER } from './constants.js';
+import { BALL, COSMETICS, PLAYER, computeArenaConfig } from './constants.js';
 
 function createPitchTexture() {
   const canvas = document.createElement('canvas');
@@ -552,10 +552,33 @@ export class GameRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
 
-    this.cameraMode = 'follow'; // 'follow' | 'ball' | 'stadium'
+    this.cameraMode = 'follow'; // 'follow' | 'ball' | 'stadium' | 'free'
+    this.prevNonFreeMode = 'follow';
     this.cameraLookAt = new THREE.Vector3(0, 2, 0);
+    this._tmpVec = new THREE.Vector3();
+    this._tmpAxis = new THREE.Vector3();
     this.menuOrbitAngle = 0.55;
     this.lastReplayCut = -1;
+
+    // 3rd-Person Mouse-Look Orbit Camera around your Toast (Pointer Lock + Drag fallback!)
+    this.freeOrbitYaw = 0;
+    this.freeOrbitPitch = -0.32;
+    this.freeOrbitDist = 15.5;
+    this.isPointerLocked = false;
+    this.onPointerLockChange = null;
+    const rawSens = localStorage.getItem('tost_freecam_sens');
+    this.freeCamSensitivity =
+      rawSens !== null && Number.isFinite(Number(rawSens))
+        ? Math.max(0.2, Math.min(3.0, Number(rawSens)))
+        : 1.0;
+    this.isFreeDragging = false;
+    this.lastPointerX = 0;
+    this.lastPointerY = 0;
+
+    this.arena = computeArenaConfig('normal', 'normal');
+    this.currentArenaKey = 'normal_normal';
+    this.arenaGroup = new THREE.Group();
+    this.scene.add(this.arenaGroup);
 
     this.playerMeshes = new Map();
     this.padMeshes = [];
@@ -566,10 +589,52 @@ export class GameRenderer {
     this.goalFlashTeam = null;
 
     this.buildLights();
-    this.buildPitchAndBombeliArena();
-    this.buildTurkishToastMachine();
+    this.buildCurrentArena();
     this.buildBall();
-    this.buildBoostPads();
+
+    this._onPointerLockChange = () => {
+      this.isPointerLocked = document.pointerLockElement === this.canvas;
+      if (this.onPointerLockChange) this.onPointerLockChange(this.isPointerLocked);
+    };
+    document.addEventListener('pointerlockchange', this._onPointerLockChange);
+
+    this._onPointerDown = (e) => {
+      if (this.cameraMode !== 'free' || e.button !== 0) return;
+      this.isFreeDragging = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.requestPointerLockSafe();
+    };
+    this._onMouseMove = (e) => {
+      if (this.cameraMode !== 'free') return;
+      let dx = 0;
+      let dy = 0;
+      if (this.isPointerLocked) {
+        dx = Math.max(-120, Math.min(120, e.movementX || 0));
+        dy = Math.max(-120, Math.min(120, e.movementY || 0));
+      } else if (this.isFreeDragging) {
+        dx = e.clientX - this.lastPointerX;
+        dy = e.clientY - this.lastPointerY;
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+      } else {
+        return;
+      }
+      const sens = 0.0032 * this.freeCamSensitivity;
+      this.freeOrbitYaw -= dx * sens;
+      this.freeOrbitPitch = Math.max(-0.88, Math.min(0.28, this.freeOrbitPitch - dy * sens));
+    };
+    this._onPointerUp = () => {
+      this.isFreeDragging = false;
+    };
+    this._onWheel = (e) => {
+      if (this.cameraMode !== 'free') return;
+      this.freeOrbitDist = Math.max(9.5, Math.min(26, this.freeOrbitDist + e.deltaY * 0.01));
+    };
+    canvas.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('mousemove', this._onMouseMove);
+    window.addEventListener('pointerup', this._onPointerUp);
+    canvas.addEventListener('wheel', this._onWheel, { passive: true });
 
     this._onResize = () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -579,11 +644,51 @@ export class GameRenderer {
     window.addEventListener('resize', this._onResize);
   }
 
+  buildCurrentArena() {
+    this.buildPitchAndBombeliArena();
+    this.buildTurkishToastMachine();
+    this.buildBoostPads();
+    const scale = Math.max(1, this.arena.halfLength / 48);
+    this.scene.fog = new THREE.Fog(0x7acbff, 140 * scale, 340 * scale);
+    this.camera.far = 520 * scale;
+    this.camera.updateProjectionMatrix();
+    if (this.sunLight) {
+      const d = 68 * scale;
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.camera.far = 250 * scale;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
+  }
+
+  rebuildArena(mapSize = 'normal', goalSize = 'normal') {
+    const key = `${mapSize}_${goalSize}`;
+    if (key === this.currentArenaKey) return;
+    this.currentArenaKey = key;
+    this.arena = computeArenaConfig(mapSize, goalSize);
+
+    // Cleanly dispose old arena meshes
+    this.arenaGroup.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+    });
+    this.scene.remove(this.arenaGroup);
+    this.arenaGroup = new THREE.Group();
+    this.scene.add(this.arenaGroup);
+    this.padMeshes = [];
+    this.spectators = [];
+    this.goalBackdrops = {};
+
+    this.buildCurrentArena();
+  }
+
   buildLights() {
     const hemi = new THREE.HemisphereLight(0xe6f7ff, 0x3b6e2c, 1.0);
     this.scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xfff6dc, 1.45);
+    this.sunLight = sun;
     sun.position.set(48, 76, 32);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
@@ -605,15 +710,15 @@ export class GameRenderer {
   }
 
   buildPitchAndBombeliArena() {
-    const hw = ARENA.halfWidth;
-    const hl = ARENA.halfLength;
-    const cr = ARENA.cornerRadius;
-    const gw = ARENA.goalHalfWidth;
-    const gh = ARENA.goalHeight;
-    const gd = ARENA.goalDepth;
-    const rBot = ARENA.wallCurveBottom;
-    const rTop = ARENA.wallCurveTop;
-    const H = ARENA.height;
+    const hw = this.arena.halfWidth;
+    const hl = this.arena.halfLength;
+    const cr = this.arena.cornerRadius;
+    const gw = this.arena.goalHalfWidth;
+    const gh = this.arena.goalHeight;
+    const gd = this.arena.goalDepth;
+    const rBot = this.arena.wallCurveBottom;
+    const rTop = this.arena.wallCurveTop;
+    const H = this.arena.height;
 
     // 1. Glossy Buttery Football Pitch (rounded-rectangle floor inside bombeli perimeter!)
     const pitchShape = new THREE.Shape();
@@ -649,7 +754,7 @@ export class GameRenderer {
     const pitchMesh = new THREE.Mesh(pitchGeo, pitchMat);
     pitchMesh.rotation.x = -Math.PI / 2;
     pitchMesh.receiveShadow = true;
-    this.scene.add(pitchMesh);
+    this.arenaGroup.add(pitchMesh);
 
     // 2. Procedural Bombeli Curved Walls & Transparent Glass Dome!
     // Cross-section profile: array of { u (distance inward from outer wall), y }
@@ -733,7 +838,7 @@ export class GameRenderer {
     });
     const lowerMesh = buildLoftedRibbon(lowerProfile, lowerMat, true);
     lowerMesh.receiveShadow = true;
-    this.scene.add(lowerMesh);
+    this.arenaGroup.add(lowerMesh);
 
     // Upper bombeli transparent glass dome
     const glassDomeMat = new THREE.MeshPhysicalMaterial({
@@ -746,9 +851,9 @@ export class GameRenderer {
       side: THREE.DoubleSide
     });
     const upperMesh = buildLoftedRibbon(upperProfile, glassDomeMat, true);
-    this.scene.add(upperMesh);
+    this.arenaGroup.add(upperMesh);
 
-    // Sleek golden arched dome ribs every ~8 perimeter segments so the bombeli curvature pops visually!
+    // Sleek golden arched dome ribs every ~6 perimeter segments so the bombeli curvature pops visually!
     const ribMat = new THREE.MeshStandardMaterial({
       color: 0xffcf40,
       emissive: 0x422800,
@@ -766,7 +871,7 @@ export class GameRenderer {
       );
       const curve = new THREE.CatmullRomCurve3(curvePts);
       const rib = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.22, 6, false), ribMat);
-      this.scene.add(rib);
+      this.arenaGroup.add(rib);
     }
 
     // Horizontal glowing gold belt rail at mid-height
@@ -774,7 +879,7 @@ export class GameRenderer {
     beltPts.push(beltPts[0].clone());
     const beltCurve = new THREE.CatmullRomCurve3(beltPts, true);
     const beltMesh = new THREE.Mesh(new THREE.TubeGeometry(beltCurve, 120, 0.24, 6, true), ribMat);
-    this.scene.add(beltMesh);
+    this.arenaGroup.add(beltMesh);
 
     // 3. Enlarged Goals (Blue at -Z, Red at +Z)
     this.goalBackdrops = {};
@@ -783,8 +888,9 @@ export class GameRenderer {
   }
 
   buildTurkishToastMachine() {
-    const hw = ARENA.halfWidth;
-    const hl = ARENA.halfLength;
+    const hw = this.arena.halfWidth;
+    const hl = this.arena.halfLength;
+    const target = this.arenaGroup;
 
     const inoxMat = new THREE.MeshStandardMaterial({
       color: 0xd8dee6,
@@ -815,110 +921,101 @@ export class GameRenderer {
     counter.rotation.x = -Math.PI / 2;
     counter.position.y = -11.5;
     counter.receiveShadow = true;
-    this.scene.add(counter);
+    target.add(counter);
 
     // ---- 1. LOWER TOAST MACHINE BODY (Wrapping around the pitch) ----
-    const baseW = hw * 2 + 24; // 88
-    const baseL = hl * 2 + 24; // 120
+    const baseW = hw * 2 + 24;
+    const baseL = hl * 2 + 24;
 
-    // Main crimson-red outer chassis slab below the pitch
     const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(baseW, 7.5, baseL), crimsonMat);
     lowerBody.position.set(0, -4.4, 0);
     lowerBody.receiveShadow = true;
-    this.scene.add(lowerBody);
+    target.add(lowerBody);
 
-    // Brushed inox top deck rim framing the arena
     const deckRim = new THREE.Mesh(new THREE.BoxGeometry(baseW + 1.5, 1.3, baseL + 1.5), inoxMat);
     deckRim.position.set(0, -0.75, 0);
     deckRim.receiveShadow = true;
-    this.scene.add(deckRim);
+    target.add(deckRim);
 
-    // Dark cast-iron outer grill bezel bars along the 4 edges
     const sideBezelL = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.6, baseL - 4), darkCastIronMat);
     sideBezelL.position.set(-hw - 7.5, 0.3, 0);
-    this.scene.add(sideBezelL);
+    target.add(sideBezelL);
 
     const sideBezelR = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.6, baseL - 4), darkCastIronMat);
     sideBezelR.position.set(hw + 7.5, 0.3, 0);
-    this.scene.add(sideBezelR);
+    target.add(sideBezelR);
 
-    // 4 Chunky Black Rubber Toaster Feet
     const footGeo = new THREE.CylinderGeometry(4.2, 5.0, 3.8, 16);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const foot = new THREE.Mesh(footGeo, blackHandleMat);
         foot.position.set(sx * (baseW / 2 - 9), -9.6, sz * (baseL / 2 - 11));
-        this.scene.add(foot);
+        target.add(foot);
       }
     }
 
-    // ---- 2. FRONT CONTROL PANEL (+X side: Thermostat Knob + Power/Ready LEDs + Badge) ----
+    // ---- 2. FRONT CONTROL PANEL (+X side) ----
     const panelX = baseW / 2 + 1.2;
     const panelBox = new THREE.Mesh(new THREE.BoxGeometry(3.2, 6.2, 42), darkCastIronMat);
     panelBox.position.set(panelX, -4.0, 0);
-    this.scene.add(panelBox);
+    target.add(panelBox);
 
-    // Metallic TOST-MATİK 3000 badge on front control panel
     const frontBadge = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 5.0),
       new THREE.MeshBasicMaterial({ map: createToasterLogoTexture('TEREYAĞLI · ÇİFT KAŞAR') })
     );
     frontBadge.position.set(panelX + 1.65, -3.9, 0);
     frontBadge.rotation.y = Math.PI / 2;
-    this.scene.add(frontBadge);
+    target.add(frontBadge);
 
-    // Giant Thermostat Knob (Termostat Düğmesi!)
     const dialPlate = new THREE.Mesh(
       new THREE.CylinderGeometry(2.7, 2.7, 0.4, 24),
       new THREE.MeshBasicMaterial({ map: createThermostatDialTexture() })
     );
     dialPlate.rotation.z = -Math.PI / 2;
     dialPlate.position.set(panelX + 1.7, -3.9, 15.5);
-    this.scene.add(dialPlate);
+    target.add(dialPlate);
 
     const knob = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.85, 1.8, 20), inoxMat);
     knob.rotation.z = -Math.PI / 2;
     knob.position.set(panelX + 2.5, -3.9, 15.5);
-    this.scene.add(knob);
+    target.add(knob);
 
     const knobPointer = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.5, 0.35), crimsonMat);
     knobPointer.position.set(panelX + 3.45, -3.2, 15.5);
-    this.scene.add(knobPointer);
+    target.add(knobPointer);
 
-    // Glowing Red "GÜÇ" & Green "HAZIR" Indicator Lights
     const redLed = new THREE.Mesh(
       new THREE.SphereGeometry(1.05, 14, 14),
       new THREE.MeshBasicMaterial({ color: 0xff2b2b })
     );
     redLed.position.set(panelX + 1.85, -3.9, -14.5);
-    this.scene.add(redLed);
+    target.add(redLed);
 
     const greenLed = new THREE.Mesh(
       new THREE.SphereGeometry(1.05, 14, 14),
       new THREE.MeshBasicMaterial({ color: 0x22ff66 })
     );
     greenLed.position.set(panelX + 1.85, -3.9, -17.8);
-    this.scene.add(greenLed);
+    target.add(greenLed);
 
     // ---- 3. HEAVY HINGE TOWERS & TOWERING OPEN TOP LID (-X side!) ----
     const hingeX = -baseW / 2 - 1.5;
     for (const sz of [-28, 28]) {
       const hingeTower = new THREE.Mesh(new THREE.BoxGeometry(6.5, 13.5, 8.5), inoxMat);
       hingeTower.position.set(hingeX, 2.5, sz);
-      this.scene.add(hingeTower);
+      target.add(hingeTower);
 
       const hingePin = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 11, 16), blackHandleMat);
       hingePin.rotation.x = Math.PI / 2;
       hingePin.position.set(hingeX, 7.8, sz);
-      this.scene.add(hingePin);
+      target.add(hingePin);
     }
 
-    // Open Hinged Top Lid Group pivoting from the back hinge!
     const lidPivot = new THREE.Group();
     lidPivot.position.set(hingeX, 8.2, 0);
-    // Tilt open ~52° upward so it towers majestically behind the football pitch!
     lidPivot.rotation.z = 0.92;
-    this.scene.add(lidPivot);
+    target.add(lidPivot);
 
     const lidW = baseW * 0.92;
     const lidL = baseL * 0.94;
@@ -990,7 +1087,7 @@ export class GameRenderer {
         spec.position.set(sx * (hw + 7.5), baseY, zPos);
         spec.rotation.y = sx === 1 ? -Math.PI / 2 : Math.PI / 2;
         spec.userData = { baseY, phase: Math.random() * Math.PI * 2, speed: 3 + Math.random() * 2.5 };
-        this.scene.add(spec);
+        target.add(spec);
         this.spectators.push(spec);
       }
     }
@@ -1060,7 +1157,7 @@ export class GameRenderer {
     group.add(backdrop);
     this.goalBackdrops[team] = backdropMat;
 
-    this.scene.add(group);
+    this.arenaGroup.add(group);
   }
 
   buildBall() {
@@ -1100,7 +1197,7 @@ export class GameRenderer {
       roughness: 0.22
     });
 
-    for (const pos of BOOST_PADS.positions) {
+    for (const pos of this.arena.boostPadPositions) {
       const group = new THREE.Group();
       group.position.set(pos.x, 0, pos.z);
 
@@ -1113,7 +1210,7 @@ export class GameRenderer {
       butter.castShadow = true;
       group.add(butter);
 
-      this.scene.add(group);
+      this.arenaGroup.add(group);
       this.padMeshes.push({ group, butter });
     }
   }
@@ -1158,9 +1255,92 @@ export class GameRenderer {
     this.goalFlashTimer = 1.6;
   }
 
+  requestPointerLockSafe() {
+    try {
+      const p = this.canvas.requestPointerLock?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      // Ignore pointer lock rejection
+    }
+  }
+
+  exitPointerLockSafe() {
+    try {
+      if (document.pointerLockElement === this.canvas) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
   cycleCameraMode(targetMode) {
-    this.cameraMode = targetMode;
+    if (targetMode === 'free' && this.cameraMode !== 'free') {
+      this.prevNonFreeMode = this.cameraMode;
+      this.initFreeCamFromCurrent();
+      this.cameraMode = 'free';
+      this.requestPointerLockSafe();
+    } else {
+      this.cameraMode = targetMode;
+      if (targetMode !== 'free') this.exitPointerLockSafe();
+    }
+    this.isFreeDragging = false;
     return this.cameraMode;
+  }
+
+  setFreeCamSensitivity(mult) {
+    this.freeCamSensitivity = Math.max(0.2, Math.min(3.0, Number(mult) || 1.0));
+    localStorage.setItem('tost_freecam_sens', String(this.freeCamSensitivity));
+    return this.freeCamSensitivity;
+  }
+
+  toggleFreeCam() {
+    if (this.cameraMode === 'free') {
+      this.cameraMode = this.prevNonFreeMode || 'follow';
+      this.isFreeDragging = false;
+      this.exitPointerLockSafe();
+    } else {
+      this.prevNonFreeMode = this.cameraMode;
+      this.initFreeCamFromCurrent();
+      this.cameraMode = 'free';
+      this.requestPointerLockSafe();
+    }
+    return this.cameraMode;
+  }
+
+  initFreeCamFromCurrent() {
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    this.freeOrbitYaw = Math.atan2(dir.x, dir.z);
+    this.freeOrbitPitch = Math.max(-0.85, Math.min(0.22, Math.asin(Math.max(-0.98, Math.min(0.98, dir.y)))));
+  }
+
+  updateFreeCam(dt, localPlayer) {
+    let px = 0;
+    let py = 0;
+    let pz = 0;
+    if (localPlayer) {
+      const pMesh = this.playerMeshes.get(localPlayer.id);
+      px = pMesh ? pMesh.position.x : localPlayer.x;
+      py = pMesh ? pMesh.position.y : localPlayer.y;
+      pz = pMesh ? pMesh.position.z : localPlayer.z;
+    }
+
+    const pivot = new THREE.Vector3(px, py + 2.3, pz);
+    const cosP = Math.cos(this.freeOrbitPitch);
+    const look = new THREE.Vector3(
+      Math.sin(this.freeOrbitYaw) * cosP,
+      Math.sin(this.freeOrbitPitch),
+      Math.cos(this.freeOrbitYaw) * cosP
+    ).normalize();
+
+    const desiredPos = pivot.clone().addScaledVector(look, -this.freeOrbitDist);
+    desiredPos.y = Math.max(1.8, desiredPos.y);
+    const desiredLook = pivot.clone().addScaledVector(look, 12);
+
+    this.camera.position.lerp(desiredPos, Math.min(1, dt * 18));
+    this.cameraLookAt.lerp(desiredLook, Math.min(1, dt * 22));
+    this.camera.lookAt(this.cameraLookAt);
   }
 
   getCameraBasisXZ() {
@@ -1206,8 +1386,12 @@ export class GameRenderer {
     };
   }
 
-  update(dt, state, localPlayerId, isInMatch) {
+  update(dt, state, localPlayerId, isInMatch, keysDown = null) {
     const nowSec = performance.now() * 0.001;
+
+    if (state?.arenaConfig) {
+      this.rebuildArena(state.arenaConfig.mapSize, state.arenaConfig.goalSize);
+    }
 
     const cheerBoost = this.goalFlashTimer > 0 ? 2.6 : 1.0;
     for (const spec of this.spectators) {
@@ -1263,11 +1447,12 @@ export class GameRenderer {
 
     // Menu orbit preview showing the entire Turkish Toast Machine Stadium!
     if (!isInMatch || !state) {
+      const scale = Math.max(1, this.arena.halfLength / 48);
       this.menuOrbitAngle += dt * 0.14;
       this.camera.position.set(
-        Math.cos(this.menuOrbitAngle) * 72,
-        34,
-        Math.sin(this.menuOrbitAngle) * 72
+        Math.cos(this.menuOrbitAngle) * 72 * scale,
+        34 * scale,
+        Math.sin(this.menuOrbitAngle) * 72 * scale
       );
       this.camera.lookAt(0, 6, 0);
       this.ballMesh.position.set(0, 4.0 + Math.sin(nowSec * 2.5) * 0.9, 0);
@@ -1295,11 +1480,16 @@ export class GameRenderer {
     }
 
     const b = state.ball;
-    this.ballMesh.position.lerp(new THREE.Vector3(b.x, b.y, b.z), Math.min(1, dt * 26));
+    this._tmpVec.set(b.x, b.y, b.z);
+    if (this.ballMesh.position.distanceToSquared(this._tmpVec) > 324) {
+      this.ballMesh.position.copy(this._tmpVec);
+    } else {
+      this.ballMesh.position.lerp(this._tmpVec, 1 - Math.exp(-26 * dt));
+    }
     const speedXZ = Math.hypot(b.vx, b.vz);
     if (speedXZ > 0.2) {
-      const axis = new THREE.Vector3(b.vz, 0, -b.vx).normalize();
-      this.ballMesh.rotateOnWorldAxis(axis, (speedXZ * dt) / BALL.radius);
+      this._tmpAxis.set(b.vz, 0, -b.vx).normalize();
+      this.ballMesh.rotateOnWorldAxis(this._tmpAxis, (speedXZ * dt) / BALL.radius);
     }
     this.ballShadowRing.position.set(this.ballMesh.position.x, 0.05, this.ballMesh.position.z);
     const heightScale = Math.max(0.45, 1.15 - (this.ballMesh.position.y - BALL.radius) * 0.035);
@@ -1333,7 +1523,12 @@ export class GameRenderer {
         this.playerMeshes.set(p.id, mesh);
       }
 
-      mesh.position.lerp(new THREE.Vector3(p.x, p.y, p.z), Math.min(1, dt * 24));
+      this._tmpVec.set(p.x, p.y, p.z);
+      if (mesh.position.distanceToSquared(this._tmpVec) > 324) {
+        mesh.position.copy(this._tmpVec);
+      } else {
+        mesh.position.lerp(this._tmpVec, 1 - Math.exp(-24 * dt));
+      }
       const u = mesh.userData;
       u.groundRing.position.y = Math.max(0.05, 0.06 - mesh.position.y);
 
@@ -1483,12 +1678,20 @@ export class GameRenderer {
       }
     }
 
-    // Update Camera (Hero Celebration Cam -> Stylized Replay Director -> Normal Gameplay Cam!)
+    // Update Camera (Hero Celebration Cam -> Stylized Replay Director -> Mouse Free-Look / Normal Gameplay Cam!)
     if (state.phase === 'goal_celebration' && state.celebration?.scorerId) {
       this.lastReplayCut = -1;
       this.updateCelebrationCamera(dt, state);
     } else if (state.phase === 'goal_replay' && state.replay) {
       this.updateReplayCamera(dt, state);
+    } else if (this.cameraMode === 'free') {
+      this.lastReplayCut = -1;
+      const targetFov = localPlayer?.dashTimer > 0 ? 73 : localPlayer?.sprinting ? 70 : 62;
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 10);
+        this.camera.updateProjectionMatrix();
+      }
+      this.updateFreeCam(dt, localPlayer);
     } else {
       this.lastReplayCut = -1;
       const targetFov = localPlayer?.dashTimer > 0 ? 73 : localPlayer?.sprinting ? 70 : 62;
@@ -1513,8 +1716,8 @@ export class GameRenderer {
     const t = scorer.celebrationTime || 0;
     const angle = scorer.yaw + Math.sin(t * 1.35) * 0.45;
     const dist = 9.8;
-    const camX = Math.max(-ARENA.halfWidth + 4, Math.min(ARENA.halfWidth - 4, mesh.position.x + Math.sin(angle) * dist));
-    const camZ = Math.max(-ARENA.halfLength + 4, Math.min(ARENA.halfLength - 4, mesh.position.z + Math.cos(angle) * dist));
+    const camX = Math.max(-this.arena.halfWidth + 4, Math.min(this.arena.halfWidth - 4, mesh.position.x + Math.sin(angle) * dist));
+    const camZ = Math.max(-this.arena.halfLength + 4, Math.min(this.arena.halfLength - 4, mesh.position.z + Math.cos(angle) * dist));
     const desiredPos = new THREE.Vector3(camX, 4.3, camZ);
     const desiredLook = new THREE.Vector3(mesh.position.x, 2.2, mesh.position.z);
 
@@ -1529,10 +1732,9 @@ export class GameRenderer {
     const replay = state.replay;
     const progress = replay.progress || 0;
     const ballPos = this.ballMesh.position;
-    const goalPos = replay.goalPos || { x: 0, y: 3, z: ARENA.halfLength };
+    const goalPos = replay.goalPos || { x: 0, y: 3, z: this.arena.halfLength };
     const goalSignZ = goalPos.z >= 0 ? 1 : -1;
 
-    // Find scorer mesh if present
     const scorerMesh = replay.scorerId ? this.playerMeshes.get(replay.scorerId) : null;
     const focusPos = scorerMesh
       ? new THREE.Vector3().lerpVectors(scorerMesh.position, ballPos, 0.58)
@@ -1544,7 +1746,6 @@ export class GameRenderer {
     const desiredLook = new THREE.Vector3();
 
     if (progress < 0.42) {
-      // Cut 1: Dramatic low-angle sideline action tracking shot (telephoto!)
       cutIndex = 0;
       targetFov = 48;
       const sideSign = ballPos.x >= 0 ? -1 : 1;
@@ -1555,18 +1756,16 @@ export class GameRenderer {
       );
       desiredLook.set(ballPos.x, Math.max(1.8, ballPos.y), ballPos.z);
     } else if (progress < 0.76) {
-      // Cut 2: Inside-the-Goal / Top-Corner Hero Net Cam looking out at oncoming shot!
       cutIndex = 1;
       targetFov = 54;
       const cornerSide = goalPos.x >= 0 ? -1 : 1;
       desiredPos.set(
-        cornerSide * (ARENA.goalHalfWidth - 1.4),
+        cornerSide * (this.arena.goalHalfWidth - 1.4),
         4.6,
-        goalSignZ * (ARENA.halfLength + ARENA.goalDepth - 1.0)
+        goalSignZ * (this.arena.halfLength + this.arena.goalDepth - 1.0)
       );
       desiredLook.set(ballPos.x, Math.max(1.6, ballPos.y + 0.5), ballPos.z);
     } else {
-      // Cut 3: Sweeping Slow-Mo Orbit Shot around the goal mouth impact!
       cutIndex = 2;
       targetFov = 58;
       const subT = (progress - 0.76) / 0.24;
@@ -1575,12 +1774,11 @@ export class GameRenderer {
       desiredPos.set(
         Math.sin(orbitAngle) * orbitRadius,
         7.8 + Math.sin(subT * Math.PI) * 2.2,
-        goalSignZ * ARENA.halfLength + Math.cos(orbitAngle) * orbitRadius
+        goalSignZ * this.arena.halfLength + Math.cos(orbitAngle) * orbitRadius
       );
-      desiredLook.set(ballPos.x * 0.7, Math.max(2.4, ballPos.y), goalSignZ * (ARENA.halfLength + 1.5));
+      desiredLook.set(ballPos.x * 0.7, Math.max(2.4, ballPos.y), goalSignZ * (this.arena.halfLength + 1.5));
     }
 
-    // Crisp sports-broadcast cut snap on angle change, smooth cinematic glide within cut
     const isCutChange = cutIndex !== this.lastReplayCut;
     this.lastReplayCut = cutIndex;
 
@@ -1600,12 +1798,12 @@ export class GameRenderer {
 
   updateCamera(dt, localPlayer) {
     const ballPos = this.ballMesh.position;
-    let desiredPos = new THREE.Vector3(58, 38, 0);
+    const scale = Math.max(1, this.arena.halfLength / 48);
+    let desiredPos = new THREE.Vector3(58 * scale, 38 * scale, 0);
     let desiredLook = new THREE.Vector3(ballPos.x * 0.35, 3, ballPos.z * 0.35);
 
     if (this.cameraMode === 'stadium' || !localPlayer) {
-      // Heroic Stadium Cam from +X looking across the buttery pitch toward the giant open Turkish toast machine lid!
-      desiredPos.set(60, 38, ballPos.z * 0.28);
+      desiredPos.set(60 * scale, 38 * scale, ballPos.z * 0.28);
       desiredLook.set(-4, 3.5, ballPos.z * 0.38);
     } else {
       const pMesh = this.playerMeshes.get(localPlayer.id);

@@ -2,17 +2,80 @@
 export const BROADCAST_RATE = 30;
 export const FIXED_DT = 1 / TICK_RATE;
 
-export const ARENA = {
-  halfWidth: 32,
-  halfLength: 48,
-  height: 26,
-  cornerRadius: 14,
-  wallCurveBottom: 5.5,
-  wallCurveTop: 12.5,
-  goalHalfWidth: 8.4,
-  goalHeight: 8.2,
-  goalDepth: 6.5
+export const MAP_PRESETS = {
+  normal: {
+    id: 'normal',
+    label: 'Normal (64×96)',
+    halfWidth: 32,
+    halfLength: 48,
+    height: 26,
+    cornerRadius: 14,
+    wallCurveBottom: 5.5,
+    wallCurveTop: 12.5
+  },
+  large: {
+    id: 'large',
+    label: 'Büyük (84×124)',
+    halfWidth: 42,
+    halfLength: 62,
+    height: 30,
+    cornerRadius: 17,
+    wallCurveBottom: 6.2,
+    wallCurveTop: 14.0
+  },
+  mega: {
+    id: 'mega',
+    label: 'Dev Stadyum (104×152)',
+    halfWidth: 52,
+    halfLength: 76,
+    height: 34,
+    cornerRadius: 20,
+    wallCurveBottom: 7.0,
+    wallCurveTop: 16.0
+  }
 };
+
+export const GOAL_PRESETS = {
+  normal: { id: 'normal', label: 'Normal Kale', goalHalfWidth: 8.4, goalHeight: 8.2, goalDepth: 6.5 },
+  large: { id: 'large', label: 'Büyük Kale', goalHalfWidth: 11.4, goalHeight: 10.2, goalDepth: 7.5 },
+  mega: { id: 'mega', label: 'Dev Kale', goalHalfWidth: 14.8, goalHeight: 12.2, goalDepth: 8.5 }
+};
+
+export function computeArenaConfig(mapSize = 'normal', goalSize = 'normal') {
+  const m = MAP_PRESETS[mapSize] || MAP_PRESETS.normal;
+  const g = GOAL_PRESETS[goalSize] || GOAL_PRESETS.normal;
+  const hw = m.halfWidth;
+  const hl = m.halfLength;
+  const padX1 = Math.round(hw * 0.69);
+  const padX2 = Math.round(hw * 0.78);
+  const padZ1 = Math.round(hl * 0.63);
+  const padZ2 = Math.round(hl * 0.21);
+  return {
+    mapSize: m.id,
+    goalSize: g.id,
+    halfWidth: hw,
+    halfLength: hl,
+    height: m.height,
+    cornerRadius: m.cornerRadius,
+    wallCurveBottom: m.wallCurveBottom,
+    wallCurveTop: m.wallCurveTop,
+    goalHalfWidth: Math.min(g.goalHalfWidth, hw - m.cornerRadius - 1),
+    goalHeight: g.goalHeight,
+    goalDepth: g.goalDepth,
+    boostPadPositions: [
+      { x: -padX1, z: -padZ1 },
+      { x: padX1, z: -padZ1 },
+      { x: -padX2, z: -padZ2 },
+      { x: padX2, z: -padZ2 },
+      { x: -padX2, z: padZ2 },
+      { x: padX2, z: padZ2 },
+      { x: -padX1, z: padZ1 },
+      { x: padX1, z: padZ1 }
+    ]
+  };
+}
+
+export const ARENA = computeArenaConfig('normal', 'normal');
 
 export const PLAYER = {
   radius: 1.35,
@@ -111,6 +174,8 @@ export const DEFAULT_SETTINGS = {
   durationSec: 180,
   scoreLimit: 5,
   botFill: '2v2',
+  mapSize: 'normal',
+  goalSize: 'normal',
   isPublic: true
 };
 

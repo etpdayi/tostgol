@@ -19,9 +19,9 @@
   <!-- Toast notifications / errors -->
   <div id="toast-notify" class="toast-notify hidden"></div>
 
-  <!-- MINIMAL SOUND VOLUME WIDGET (Only Goal Anthem & Game SFX sliders!) -->
+  <!-- MINIMAL SETTINGS WIDGET (Goal Anthem, SFX, Free Cam Sens & Mute!) -->
   <div id="sound-widget" class="sound-widget">
-    <button id="btn-sound-toggle" class="sound-pill-btn" title="Gol müziği ve oyun efekt seslerini ayarla">🔊 Ses</button>
+    <button id="btn-sound-toggle" class="sound-pill-btn" title="Ses ve kamera ayarları">⚙️ Ayarlar</button>
     <div id="sound-popover" class="sound-popover hidden">
       <div class="vol-row">
         <div class="vol-label-row">
@@ -37,6 +37,14 @@
         </div>
         <input id="slider-sfx-vol" class="vol-slider" type="range" min="0" max="100" value="85" />
       </div>
+      <div class="vol-row">
+        <div class="vol-label-row">
+          <span>🎯 Fare Kamerası Sens</span>
+          <span id="lbl-popover-sens">1.0x</span>
+        </div>
+        <input id="slider-popover-sens" class="vol-slider" type="range" min="20" max="300" value="100" />
+      </div>
+      <button id="btn-mute-popover" class="btn btn-secondary btn-sm" style="width:100%;">🔊 Sesi Kapat (M)</button>
     </div>
   </div>
 
@@ -176,6 +184,22 @@
                 <option value="3v3">3v3'e Tamamla</option>
               </select>
             </div>
+            <div class="setting-row">
+              <label for="sel-map-size">Saha Boyutu</label>
+              <select id="sel-map-size" class="select-input">
+                <option value="normal" selected>Normal (64×96)</option>
+                <option value="large">Büyük (84×124)</option>
+                <option value="mega">Dev Stadyum (104×152)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="sel-goal-size">Kale Boyutu</label>
+              <select id="sel-goal-size" class="select-input">
+                <option value="normal" selected>Normal Kale</option>
+                <option value="large">Büyük Kale</option>
+                <option value="mega">Dev Kale</option>
+              </select>
+            </div>
           </div>
 
           <div class="subcard chat-card">
@@ -216,8 +240,8 @@
 
     <!-- Top Right Utility Controls -->
     <div class="hud-top-right">
-      <button id="btn-cam-mode" class="hud-pill" title="C: Top Kamerası, V: Saha Kamerası">📷 Takip</button>
-      <button id="btn-mute" class="hud-pill" title="M: Ses Aç/Kapat">🔊 Ses</button>
+      <div id="hud-ping" class="hud-pill hud-ping hidden" title="Ağ Gecikmesi (Ping)">📶 -- ms</div>
+      <button id="btn-cam-mode" class="hud-pill" title="C: Top, V: Saha, F: Fare Kamerası">📷 Takip</button>
       <button id="btn-hud-lobby" class="hud-pill hud-pill-danger">🚪 Çık</button>
     </div>
 
@@ -231,7 +255,7 @@
     <div id="hud-controls" class="hud-controls">
       <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint</div>
       <div><kbd>SPACE</kbd> Zıpla &nbsp;|&nbsp; <kbd>Havada SPACE + YÖN</kbd> Atılma</div>
-      <div><kbd>C</kbd> Top Kamerası &nbsp;|&nbsp; <kbd>V</kbd> Saha Kamerası &nbsp;|&nbsp; <kbd>1-4</kbd> Sohbet &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
+      <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare Kamerası &nbsp;|&nbsp; <kbd>1-4</kbd> Sohbet &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
     </div>
 
     <!-- Bottom Right Sprint Stamina & Air Dash Status -->

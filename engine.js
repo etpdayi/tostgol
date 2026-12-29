@@ -1,5 +1,4 @@
 import {
-  ARENA,
   BALL,
   BOOST_PADS,
   BOT_NAMES,
@@ -7,8 +6,11 @@ import {
   DEFAULT_SETTINGS,
   GOAL_ANTHEMS,
   GOAL_CELEBRATIONS,
+  GOAL_PRESETS,
+  MAP_PRESETS,
   PLAYER,
-  QUICK_CHATS
+  QUICK_CHATS,
+  computeArenaConfig
 } from './constants.js';
 
 export function sanitizeName(raw) {
@@ -40,8 +42,10 @@ export function sanitizeSettings(raw, prev = DEFAULT_SETTINGS) {
   const botFill = ['off', '1v1', '2v2', '3v3'].includes(raw?.botFill)
     ? raw.botFill
     : prev.botFill;
+  const mapSize = MAP_PRESETS[raw?.mapSize] ? raw.mapSize : (prev.mapSize || 'normal');
+  const goalSize = GOAL_PRESETS[raw?.goalSize] ? raw.goalSize : (prev.goalSize || 'normal');
   const isPublic = typeof raw?.isPublic === 'boolean' ? raw.isPublic : prev.isPublic;
-  return { durationSec, scoreLimit, botFill, isPublic };
+  return { durationSec, scoreLimit, botFill, mapSize, goalSize, isPublic };
 }
 
 function normalizeAngle(a) {
@@ -56,11 +60,13 @@ function lerpAngle(a, b, t) {
 }
 
 export class GameRoom {
-  constructor(code, hostId, onSend, settings = DEFAULT_SETTINGS) {
+  constructor(code, hostId, onSend, settings = DEFAULT_SETTINGS, onKick = null) {
     this.code = code;
     this.hostId = hostId;
     this.onSend = onSend; // (clientId, payload) => void
+    this.onKick = onKick; // optional (clientId) => void
     this.settings = sanitizeSettings(settings);
+    this.arena = computeArenaConfig(this.settings.mapSize, this.settings.goalSize);
     this.phase = 'lobby'; // lobby | countdown | playing | goal_celebration | goal_replay | match_end
     this.clients = new Map(); // id -> { id, name, cosmetic, goalAnthem, team, input }
     this.chatLog = [];
@@ -73,15 +79,10 @@ export class GameRoom {
     this.lastGoalInfo = null;
     this.entities = new Map();
     this.ball = this.createBall();
-    this.pads = BOOST_PADS.positions.map((pos, idx) => ({
-      id: idx,
-      x: pos.x,
-      z: pos.z,
-      active: true,
-      respawnTimer: 0
-    }));
+    this.pads = this.buildPads();
     this.events = [];
     this.tickCount = 0;
+    this.snapshotSeq = 0;
     this.lastCountdownDigit = 0;
 
     // Goal Replay state
@@ -91,6 +92,21 @@ export class GameRoom {
     this.replayGoalFrameIndex = 0;
     this.replayGoalTriggered = false;
     this.skipVotes = new Set();
+  }
+
+  buildPads() {
+    return this.arena.boostPadPositions.map((pos, idx) => ({
+      id: idx,
+      x: pos.x,
+      z: pos.z,
+      active: true,
+      respawnTimer: 0
+    }));
+  }
+
+  applyArenaFromSettings() {
+    this.arena = computeArenaConfig(this.settings.mapSize, this.settings.goalSize);
+    this.pads = this.buildPads();
   }
 
   createBall() {
@@ -199,12 +215,14 @@ export class GameRoom {
 
   getSpawnPoint(team, slotIndex) {
     const side = team === 'blue' ? -1 : 1;
+    const scaleX = this.arena.halfWidth / 32;
+    const scaleZ = this.arena.halfLength / 48;
     const offsets = [
-      { x: 0, z: 18 },
-      { x: -9, z: 27 },
-      { x: 9, z: 27 },
-      { x: -15, z: 35 },
-      { x: 15, z: 35 }
+      { x: 0, z: Math.round(18 * scaleZ) },
+      { x: -Math.round(9 * scaleX), z: Math.round(27 * scaleZ) },
+      { x: Math.round(9 * scaleX), z: Math.round(27 * scaleZ) },
+      { x: -Math.round(15 * scaleX), z: Math.round(35 * scaleZ) },
+      { x: Math.round(15 * scaleX), z: Math.round(35 * scaleZ) }
     ];
     const spot = offsets[slotIndex % offsets.length];
     return {
@@ -244,6 +262,8 @@ export class GameRoom {
       coyoteTimer: PLAYER.coyoteTime,
       jumpBufferTimer: 0,
       canAirDash: false,
+      usedAirDash: false,
+      wallResetCooldown: 0,
       dashTimer: 0,
       dashDirX: 0,
       dashDirZ: 1,
@@ -256,6 +276,7 @@ export class GameRoom {
   }
 
   startMatch() {
+    this.applyArenaFromSettings();
     this.scores = { blue: 0, red: 0 };
     this.timer = this.settings.durationSec;
     this.overtime = false;
@@ -321,9 +342,30 @@ export class GameRoom {
     setupTeam(blueHumans, 'blue');
     setupTeam(redHumans, 'red');
 
+    this.snapshotSeq = 0;
     this.resetForKickoff();
     this.broadcastLobbyState();
     this.broadcast({ type: 'match_started' });
+    this.broadcastRoster();
+  }
+
+  broadcastRoster(targetClientId = null) {
+    const players = [];
+    for (const p of this.entities.values()) {
+      players.push({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        isBot: p.isBot,
+        cosmetic: p.cosmetic
+      });
+    }
+    const payload = { type: 'roster', players };
+    if (targetClientId) {
+      this.onSend(targetClientId, payload);
+    } else {
+      this.broadcast(payload);
+    }
   }
 
   resetForKickoff() {
@@ -363,6 +405,8 @@ export class GameRoom {
       ent.coyoteTimer = PLAYER.coyoteTime;
       ent.jumpBufferTimer = 0;
       ent.canAirDash = false;
+      ent.usedAirDash = false;
+      ent.wallResetCooldown = 0;
       ent.dashTimer = 0;
       ent.celebrationType = null;
       ent.celebrationTime = 0;
@@ -423,7 +467,22 @@ export class GameRoom {
       case 'update_settings': {
         if (clientId !== this.hostId || this.phase !== 'lobby') return;
         this.settings = sanitizeSettings(msg.settings, this.settings);
+        this.applyArenaFromSettings();
         this.broadcastLobbyState();
+        break;
+      }
+      case 'kick_player': {
+        if (clientId !== this.hostId) return;
+        const targetId = String(msg.targetId || '');
+        if (!targetId || targetId === this.hostId || !this.clients.has(targetId)) return;
+        const target = this.clients.get(targetId);
+        this.onSend(targetId, {
+          type: 'kicked',
+          message: 'Lobi lideri tarafından odadan atıldın.'
+        });
+        this.removeClient(targetId);
+        if (target) this.addSystemChat(`${target.name} lobiden atıldı.`);
+        if (this.onKick) this.onKick(targetId);
         break;
       }
       case 'start_match': {
@@ -552,8 +611,8 @@ export class GameRoom {
 
     const ball = this.ball;
     const attackDir = bot.team === 'blue' ? 1 : -1;
-    const enemyGoalZ = attackDir * ARENA.halfLength;
-    const ownGoalZ = -attackDir * ARENA.halfLength;
+    const enemyGoalZ = attackDir * this.arena.halfLength;
+    const ownGoalZ = -attackDir * this.arena.halfLength;
 
     const gToBallX = ball.x;
     const gToBallZ = ball.z - enemyGoalZ;
@@ -571,8 +630,8 @@ export class GameRoom {
       targetZ = ownGoalZ * 0.45;
     }
 
-    targetX = Math.max(-ARENA.halfWidth + 3, Math.min(ARENA.halfWidth - 3, targetX));
-    targetZ = Math.max(-ARENA.halfLength + 3, Math.min(ARENA.halfLength - 3, targetZ));
+    targetX = Math.max(-this.arena.halfWidth + 3, Math.min(this.arena.halfWidth - 3, targetX));
+    targetZ = Math.max(-this.arena.halfLength + 3, Math.min(this.arena.halfLength - 3, targetZ));
 
     const dxBall = ball.x - bot.x;
     const dzBall = ball.z - bot.z;
@@ -750,24 +809,36 @@ export class GameRoom {
         p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
       }
 
+      if (p.wallResetCooldown > 0) {
+        p.wallResetCooldown = Math.max(0, p.wallResetCooldown - dt);
+      }
+
       if (p.grounded) {
         p.coyoteTimer = PLAYER.coyoteTime;
       } else {
         p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+        // Launching off a curved bombeli wall into the air without pressing 1st Space still grants an Air-Dash!
+        if (!p.usedAirDash && p.y > 0.35) {
+          p.canAirDash = true;
+        }
       }
 
-      // 1st Space: Jump
-      if (p.jumpBufferTimer > 0 && (p.grounded || p.coyoteTimer > 0)) {
+      // 1st Space: Jump (on ground, or low on ramp)
+      if (p.jumpBufferTimer > 0 && (p.grounded || p.coyoteTimer > 0) && p.y < 1.2) {
         p.vy = PLAYER.jumpVelocity;
         p.grounded = false;
         p.coyoteTimer = 0;
         p.jumpBufferTimer = 0;
         p.canAirDash = true;
+        p.usedAirDash = false;
         this.events.push({ type: 'jump', id: p.id, x: p.x, y: p.y, z: p.z });
       }
-      // 2nd Space: Directional Air-Dash
-      else if (p.jumpBufferTimer > 0 && !p.grounded && p.canAirDash) {
+      // 2nd Space (or Space after launching up off a curved wall!): Directional Air-Dash!
+      else if (p.jumpBufferTimer > 0 && p.canAirDash && (!p.grounded || p.y >= 1.2)) {
         p.canAirDash = false;
+        p.usedAirDash = true;
+        p.grounded = false;
+        p.coyoteTimer = 0;
         p.jumpBufferTimer = 0;
 
         let dx;
@@ -889,12 +960,13 @@ export class GameRoom {
         if (p.vy < 0) p.vy = 0;
         p.grounded = true;
         p.canAirDash = false;
+        p.usedAirDash = false;
       } else {
         p.grounded = false;
       }
 
-      if (p.y + PLAYER.height > ARENA.height) {
-        p.y = ARENA.height - PLAYER.height;
+      if (p.y + PLAYER.height > this.arena.height) {
+        p.y = this.arena.height - PLAYER.height;
         if (p.vy > 0) p.vy = 0;
       }
 
@@ -985,8 +1057,8 @@ export class GameRoom {
       ball.vz *= aDrag;
     }
 
-    if (ball.y > ARENA.height - BALL.radius) {
-      ball.y = ARENA.height - BALL.radius;
+    if (ball.y > this.arena.height - BALL.radius) {
+      ball.y = this.arena.height - BALL.radius;
       if (ball.vy > 0) ball.vy = -ball.vy * BALL.wallBounce;
     }
 
@@ -1055,14 +1127,14 @@ export class GameRoom {
   }
 
   resolveArenaBounds(body, radius, height, bounce, isBall) {
-    const hw = ARENA.halfWidth;
-    const hl = ARENA.halfLength;
-    const cr = ARENA.cornerRadius;
-    const gw = ARENA.goalHalfWidth;
-    const gh = ARENA.goalHeight;
-    const gd = ARENA.goalDepth;
-    const rBot = ARENA.wallCurveBottom;
-    const rTop = ARENA.wallCurveTop;
+    const hw = this.arena.halfWidth;
+    const hl = this.arena.halfLength;
+    const cr = this.arena.cornerRadius;
+    const gw = this.arena.goalHalfWidth;
+    const gh = this.arena.goalHeight;
+    const gd = this.arena.goalDepth;
+    const rBot = this.arena.wallCurveBottom;
+    const rTop = this.arena.wallCurveTop;
 
     const bodyBottom = isBall ? body.y - radius : body.y;
     const bodyTop = isBall ? body.y + radius : body.y + height;
@@ -1133,6 +1205,12 @@ export class GameRoom {
         body.vx -= (1 + bounce) * vn * wnx;
         body.vz -= (1 + bounce) * vn * wnz;
       }
+      // Touching outer curved wall while elevated grants a fresh wall-launch Air-Dash!
+      if (!isBall && body.y > 0.45 && (body.wallResetCooldown || 0) <= 0) {
+        body.usedAirDash = false;
+        body.canAirDash = true;
+        body.wallResetCooldown = 0.25;
+      }
       distFromWall = radius;
     }
 
@@ -1159,14 +1237,22 @@ export class GameRoom {
           body.vy -= (1 + effBounce) * vn * ny;
           body.vz -= (1 + effBounce) * vn * nz;
         }
-        if (!isBall && ny > 0.4) {
-          body.grounded = true;
-          body.canAirDash = false;
+        if (!isBall) {
+          if (ny > 0.4) {
+            body.grounded = true;
+            body.usedAirDash = false;
+          }
+          // Riding / rising up the bombeli curved wall grants a fresh Air-Dash charge!
+          if (body.y > 0.45 && (body.wallResetCooldown || 0) <= 0) {
+            body.usedAirDash = false;
+            body.canAirDash = true;
+            body.wallResetCooldown = 0.25;
+          }
         }
       }
     }
 
-    const domeCenterY = ARENA.height - rTop;
+    const domeCenterY = this.arena.height - rTop;
     if (distFromWall < rTop && centerY > domeCenterY) {
       const du = distFromWall - rTop;
       const dy = centerY - domeCenterY;
@@ -1196,9 +1282,9 @@ export class GameRoom {
 
   checkGoal() {
     const ball = this.ball;
-    const threshold = ARENA.halfLength + BALL.radius * 0.35;
+    const threshold = this.arena.halfLength + BALL.radius * 0.35;
     if (Math.abs(ball.z) <= threshold) return;
-    if (Math.abs(ball.x) > ARENA.goalHalfWidth || ball.y > ARENA.goalHeight) return;
+    if (Math.abs(ball.x) > this.arena.goalHalfWidth || ball.y > this.arena.goalHeight) return;
 
     const scoringTeam = ball.z > 0 ? 'blue' : 'red';
     this.scores[scoringTeam]++;
@@ -1249,8 +1335,8 @@ export class GameRoom {
       scorerEntity.vz = 0;
       scorerEntity.y = 0;
       scorerEntity.grounded = true;
-      scorerEntity.x = Math.max(-ARENA.halfWidth + 8, Math.min(ARENA.halfWidth - 8, scorerEntity.x));
-      scorerEntity.z = Math.max(-ARENA.halfLength + 9, Math.min(ARENA.halfLength - 9, scorerEntity.z));
+      scorerEntity.x = Math.max(-this.arena.halfWidth + 8, Math.min(this.arena.halfWidth - 8, scorerEntity.x));
+      scorerEntity.z = Math.max(-this.arena.halfLength + 9, Math.min(this.arena.halfLength - 9, scorerEntity.z));
       scorerEntity.yaw = Math.atan2(-scorerEntity.x, -scorerEntity.z);
       scorerEntity.celebrationType = chosenCeleb;
       scorerEntity.celebrationTime = 0;
@@ -1282,6 +1368,7 @@ export class GameRoom {
 
   broadcastSnapshot() {
     if (this.phase === 'lobby' || this.phase === 'match_end') return;
+    const seq = ++this.snapshotSeq;
 
     if (this.phase === 'goal_replay' && this.replayFrames.length > 0) {
       const idx = Math.min(this.replayFrames.length - 1, Math.max(0, Math.floor(this.replayCursor)));
@@ -1291,6 +1378,7 @@ export class GameRoom {
 
       this.broadcast({
         type: 'state',
+        _seq: seq,
         phase: 'goal_replay',
         timer: Math.round(this.timer * 10) / 10,
         phaseTimer: 0,
@@ -1299,6 +1387,7 @@ export class GameRoom {
         ball: frame.ball,
         players: frame.players,
         pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
+        arenaConfig: { mapSize: this.settings.mapSize, goalSize: this.settings.goalSize },
         replay: {
           progress: Math.min(1, this.replayCursor / Math.max(1, this.replayFrames.length - 1)),
           slowMo,
@@ -1319,10 +1408,6 @@ export class GameRoom {
     for (const p of this.entities.values()) {
       players.push({
         id: p.id,
-        name: p.name,
-        team: p.team,
-        isBot: p.isBot,
-        cosmetic: p.cosmetic,
         x: Math.round(p.x * 100) / 100,
         y: Math.round(p.y * 100) / 100,
         z: Math.round(p.z * 100) / 100,
@@ -1346,6 +1431,7 @@ export class GameRoom {
 
     this.broadcast({
       type: 'state',
+      _seq: seq,
       phase: this.phase,
       timer: Math.round(this.timer * 10) / 10,
       phaseTimer: Math.round(this.phaseTimer * 10) / 10,
@@ -1361,6 +1447,7 @@ export class GameRoom {
       },
       players,
       pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
+      arenaConfig: { mapSize: this.settings.mapSize, goalSize: this.settings.goalSize },
       celebration: this.phase === 'goal_celebration' ? (this.lastGoalInfo?.celebration || null) : null,
       events: this.events
     });
