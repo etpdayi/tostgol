@@ -297,6 +297,8 @@ function renderLobby(lobby) {
 
   selDuration.value = String(lobby.settings.durationSec);
   selScoreLimit.value = String(lobby.settings.scoreLimit);
+  const unlimitedScoreOpt = selScoreLimit.querySelector('option[value="0"]');
+  if (unlimitedScoreOpt) unlimitedScoreOpt.disabled = lobby.settings.durationSec === 0;
   selBotFill.value = lobby.settings.botFill;
   selMapSize.value = lobby.settings.mapSize || 'normal';
   selGoalSize.value = lobby.settings.goalSize || 'normal';
@@ -580,7 +582,13 @@ function updateHud(state) {
   hudScoreBlue.textContent = String(state.scores.blue);
   hudScoreRed.textContent = String(state.scores.red);
   hudClock.textContent = formatClock(state.timer);
-  hudOvertime.classList.toggle('hidden', !state.overtime);
+  if (state.unlimitedTime) {
+    hudOvertime.textContent = `🎯 ${state.scoreLimit} GOLDE BİTER`;
+    hudOvertime.classList.remove('hidden');
+  } else {
+    hudOvertime.textContent = 'ALTIN GOL!';
+    hudOvertime.classList.toggle('hidden', !state.overtime);
+  }
 
   const inReplay = state.phase === 'goal_replay' && Boolean(state.replay);
   replayOverlay.classList.toggle('hidden', !inReplay);
@@ -696,6 +704,9 @@ document.querySelectorAll('[data-switch-team]').forEach((btn) => {
 });
 
 function emitSettings() {
+  if (Number(selDuration.value) === 0 && Number(selScoreLimit.value) === 0) {
+    selScoreLimit.value = '5';
+  }
   send({
     type: 'update_settings',
     settings: {

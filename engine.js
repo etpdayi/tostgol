@@ -33,12 +33,15 @@ export function sanitizeGoalCelebration(raw) {
 }
 
 export function sanitizeSettings(raw, prev = DEFAULT_SETTINGS) {
-  const durationSec = [120, 180, 300].includes(Number(raw?.durationSec))
+  const durationSec = [0, 120, 180, 300].includes(Number(raw?.durationSec))
     ? Number(raw.durationSec)
     : prev.durationSec;
-  const scoreLimit = [0, 3, 5, 7].includes(Number(raw?.scoreLimit))
+  let scoreLimit = [0, 3, 5, 7, 10].includes(Number(raw?.scoreLimit))
     ? Number(raw.scoreLimit)
     : prev.scoreLimit;
+  if (durationSec === 0 && scoreLimit === 0) {
+    scoreLimit = 5;
+  }
   const botFill = ['off', '1v1', '2v2', '3v3'].includes(raw?.botFill)
     ? raw.botFill
     : prev.botFill;
@@ -716,7 +719,9 @@ export class GameRoom {
       return;
     }
 
-    if (!this.overtime) {
+    if (this.settings.durationSec === 0) {
+      this.timer += dt;
+    } else if (!this.overtime) {
       this.timer -= dt;
       if (this.timer <= 0) {
         this.timer = 0;
@@ -1383,6 +1388,8 @@ export class GameRoom {
         timer: Math.round(this.timer * 10) / 10,
         phaseTimer: 0,
         overtime: this.overtime,
+        unlimitedTime: this.settings.durationSec === 0,
+        scoreLimit: this.settings.scoreLimit,
         scores: this.scores,
         ball: frame.ball,
         players: frame.players,
@@ -1436,6 +1443,8 @@ export class GameRoom {
       timer: Math.round(this.timer * 10) / 10,
       phaseTimer: Math.round(this.phaseTimer * 10) / 10,
       overtime: this.overtime,
+      unlimitedTime: this.settings.durationSec === 0,
+      scoreLimit: this.settings.scoreLimit,
       scores: this.scores,
       ball: {
         x: Math.round(this.ball.x * 100) / 100,
